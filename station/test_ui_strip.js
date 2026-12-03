@@ -20,7 +20,9 @@ const THREE = "  strip.fill(BLUE);\n  strip.dot(0, RED);\n  strip.dot(STRIP - 1,
   await page.setViewport({ width: 1400, height: 900 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("dialog", (d) => d.accept());
+  const dialogs = [];
+  let dismissNext = false;           // 下一個確認視窗按「取消」
+  page.on("dialog", (d) => { dialogs.push(d.message()); if (dismissNext) { dismissNext = false; d.dismiss(); } else d.accept(); });
   const waitStatus = (re, timeout = 30000) =>
     page.waitForFunction((s) => new RegExp(s).test(document.getElementById("status").textContent), { timeout }, re.source);
   const run = async (code) => {
@@ -102,6 +104,45 @@ const THREE = "  strip.fill(BLUE);\n  strip.dot(0, RED);\n  strip.dot(STRIP - 1,
     await page.reload({ waitUntil: "load" });
     await firstRun();
     say((await box()).open === "false", "收起來也記得住");
+
+    console.log("── 魔杖：程式有寫 #define WAND 才出現「揮魔杖」按鈕");
+    const wandBtn = () => page.evaluate(() => { const b = document.getElementById("wandbtn"); return !!b && !b.hidden && b.offsetParent !== null; });
+    const firstPx = () => page.evaluate(() => { const m = window.__bp.mod, p = m._bp_framebuffer(); return Array.from(m.HEAPU8.subarray(p, p + 3)).join(); });
+    const frames = (n) => page.evaluate((n) => new Promise((r) => { const t0 = window.__bp.ticks; (function w() { window.__bp.ticks >= t0 + n ? r() : requestAnimationFrame(w); })(); }), n);
+    say(!(await wandBtn()), "沒有用魔杖的程式：沒有「揮魔杖」按鈕");
+    const WANDSK = '// 測試\n#define PANEL 8\n#define WAND ""\n#include "BatoPixel.h"\n\nint waves = 0;\n\nvoid setup() {\n  begin();\n}\n\nvoid loop() {\n  if (wand.waved()) waves++;\n  clear();\n  dot(0, 0, rgb(waves, 0, 0));\n  show();\n}\n';
+    await run(WANDSK);
+    say((await wandBtn()) && (await firstPx()) === "0,0,0", "執行有魔杖的程式：出現「揮魔杖」按鈕，還沒按時沒有反應");
+    await page.click("#wandbtn");
+    await frames(4);
+    say((await firstPx()) === "1,0,0", "按一下「揮魔杖」：程式的 wand.waved() 收到一次（" + (await firstPx()) + "）");
+    await page.click("#wandbtn"); await frames(4);
+    await page.click("#wandbtn"); await frames(4);
+    say((await firstPx()) === "3,0,0", "再按兩下：一共三次（" + (await firstPx()) + "）");
+    say((await box()).toggle, "燈條的收合鈕還在旁邊");
+    await run(sketch(0, ""));
+    say(!(await wandBtn()), "換回沒有魔杖的程式：按鈕收起來");
+
+    // 魔杖的編號要在除錯模式的文字視窗看（板子印 [wand] 魔杖 A1:B2:… 揮了一下）：編輯區是魔杖的程式時，
+    // 就算沒改過，進除錯模式也要先問，不能直接換成零件檢查
+    const EXNAME = "魔杖測試_" + process.pid, EXID = "8x8/我的範例/" + EXNAME;
+    try {
+      const saved = await fetch(STATION + "/examples", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ size: 8, name: EXNAME, code: WANDSK }) });
+      await page.reload({ waitUntil: "load" });
+      await firstRun();
+      await page.evaluate((name) => [...document.querySelectorAll(".card")].find((c) => c.querySelector(".cname").textContent === name).click(), EXNAME);
+      await page.waitForFunction(() => window.__bp.mod && window.__bp.mod._bp_wand_on && window.__bp.mod._bp_wand_on() === 1 && /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 });
+      dialogs.length = 0; dismissNext = true;
+      await page.click("#debug");
+      await page.waitForFunction(() => document.querySelector(".right").classList.contains("dbg"), { timeout: 10000 }).catch(() => {});
+      const kept = await page.$eval("#code", (el) => el.value.includes("#define WAND"));
+      say(saved.ok && dialogs.length === 1 && /零件檢查/.test(dialogs[0] || "") && kept && (await page.$eval("#serialwrap", (el) => !el.hidden)),
+          "魔杖的程式（沒改過）進除錯模式：先問要不要換成零件檢查，按「取消」留著自己的程式、右邊換成文字視窗（問了 " + dialogs.length + " 次）");
+      await page.click("#debug");
+      await page.waitForFunction(() => !document.querySelector(".right").classList.contains("dbg"), { timeout: 10000 }).catch(() => {});
+    } finally {
+      await fetch(STATION + "/example?id=" + encodeURIComponent(EXID), { method: "DELETE" }).catch(() => {});
+    }
 
     console.log("── 除錯模式（零件檢查）不顯示燈條");
     await page.click("#debug");

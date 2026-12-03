@@ -52,6 +52,14 @@ const up = async (port) => {
 };
 
 (async () => {
+  // 要用的連接埠已經有編譯站在用：不能照跑（測試會連到那個站，收尾還會刪掉它的暫存資料夾）
+  for (const port of [DEV_PORT - 2, DEV_PORT, CLOUD_PORT]) {
+    if ((await req(port, "GET", "/version")).status === 200) {
+      console.log(`連接埠 ${port} 已經有編譯站在用：這支測試要自己開 ${DEV_PORT - 2}、${DEV_PORT}、${CLOUD_PORT} 三個站，先把佔用的那個關掉再跑`);
+      process.exitCode = 2;
+      return;
+    }
+  }
   const dev = start(DEV_PORT, { BATOPIXEL_TARGET: "", BATOPIXEL_ORIGINS: "", BATOPIXEL_CLASS_CODE: "" });
   const cloud = start(CLOUD_PORT, { BATOPIXEL_TARGET: "cloud", BATOPIXEL_ORIGINS: PUBLIC, BATOPIXEL_CLASS_CODE: CODE,
                                     BATOPIXEL_FW_SLOTS: "3", BATOPIXEL_PREVIEW_SLOTS: "2", BATOPIXEL_BEAT_MS: "300" });
@@ -216,6 +224,34 @@ const up = async (port) => {
         child.on("exit", (code) => { clearTimeout(t); resolve({ code, err }); });
       });
       say(out.code === 1 && re.test(out.err), `${what}：不啟動（exit ${out.code}）「${out.err.trim().split("\n")[0]}」`);
+    }
+
+    console.log("── 連接埠已經有編譯站在用：第二個不啟動，也不動第一個的檔案");
+    {
+      // 第一個站的暫存資料夾放一個檔案，再放一個「韌體編到一半」的記號。第二個站如果照常做啟動時的清理，會把第一個站正在編的
+      // 那一份的檔案刪掉（2026-11-30：別的對話開在 8949 的編譯站被整套測試這樣弄壞，g++ 回 cannot specify '-o' … with multiple files）
+      const keep = path.join(__dirname, "tmp", String(DEV_PORT), "keep.txt"), mark = path.join(__dirname, "tmp", DEV_PORT + ".fw-radio-compiling");
+      fs.mkdirSync(path.dirname(keep), { recursive: true });
+      fs.writeFileSync(keep, "x");
+      fs.writeFileSync(mark, String(Date.now()));
+      try {
+        const out = await new Promise((resolve) => {
+          const child = spawn(process.execPath, [path.join(__dirname, "server.js")],
+            { env: Object.assign({}, process.env, { BATOPIXEL_PORT: String(DEV_PORT), BATOPIXEL_BIND: "127.0.0.1", BATOPIXEL_TARGET: "", BATOPIXEL_ORIGINS: "", BATOPIXEL_CLASS_CODE: "" }),
+              stdio: ["ignore", "ignore", "pipe"] });
+          let err = "";
+          child.stderr.on("data", (c) => { err += c; });
+          const t = setTimeout(() => child.kill(), 8000);
+          child.on("exit", (code) => { clearTimeout(t); resolve({ code, err }); });
+        });
+        say(out.code === 1 && /^編譯站沒有啟動：/.test(out.err) && out.err.includes(String(DEV_PORT)),
+            `同一個連接埠開第二個編譯站：不啟動，說明寫出是哪個連接埠（exit ${out.code}）「${out.err.trim().split("\n")[0]}」`);
+        say(fs.existsSync(keep) && fs.existsSync(mark), "第一個站的暫存檔（" + (fs.existsSync(keep) ? "還在" : "被刪了") + "）與編到一半的記號（" + (fs.existsSync(mark) ? "還在" : "被刪了") + "）都沒被動到");
+        say((await req(DEV_PORT, "GET", "/version")).status === 200, "第一個站照常回應");
+      } finally {
+        fs.rmSync(mark, { force: true });
+        fs.rmSync(keep, { force: true });
+      }
     }
   } catch (e) {
     say(false, "測試中斷：" + String((e && e.stack) || e).split("\n").slice(0, 3).join(" ／ "));

@@ -12,7 +12,9 @@ function Want([string]$n) { return ($only.Count -eq 0) -or ($only -contains $n) 
 $repo = Split-Path -Parent $PSScriptRoot
 $installer = Join-Path $repo "install.ps1"
 $branch = (& git -C $repo rev-parse --abbrev-ref HEAD).Trim()
+$batName = "Windows直接點我安裝，不需複製檔案.bat"   # 隨身碟最上層的雙擊檔（來源在 usb\）；工具鏈在它旁邊的「babit安裝包」資料夾
 $pack = if ($env:BABIT_PACK) { $env:BABIT_PACK } else { Join-Path ([Environment]::GetFolderPath("Desktop")) "babit安裝包" }
+if (-not (Test-Path $pack)) { $pack = Join-Path ([Environment]::GetFolderPath("Desktop")) "Babit巴比特\Babit隨身碟\babit安裝包" }   # 147 上放在這裡（上一層就是隨身碟最上層的樣子）
 $full = if ($env:BABIT_FULL) { $env:BABIT_FULL } else { "D:\babit-test" }
 $work = if ($env:BABIT_TEST_DIR) { $env:BABIT_TEST_DIR } else { Join-Path $env:TEMP ("babit-tests\win-" + (Get-Date -Format "yyyyMMdd-HHmmss")) }
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -171,65 +173,72 @@ if (Want "u1") {
   Say-Check ($unplugged -and ($o -match "WASM build OK") -and ($o -match "完成！") -and ($o -notmatch "沒有完成")) "U1 照提示拔掉隨身碟後：第一次編譯照樣跑完、裝到完成"
 }
 
-# U2：從隨身碟按兩下 Windows安裝.bat，安裝程式說「可以拔下來」就拔掉：安裝程式之後還要能開別的程式，
+# U2：隨身碟最上層是 .bat，工具鏈在它旁邊的「babit安裝包」資料夾。按兩下 .bat：要把旁邊那個資料夾當成安裝包交給安裝程式
+#     （.bat 放在安裝包資料夾裡面、舊的排法，也要找得到）。安裝程式說「可以拔下來」就拔掉：安裝程式之後還要能開別的程式，
 #     .bat 也不能再回隨身碟讀剩下的幾行（不然安裝完視窗直接關掉，學員看不到「完成！」）。安裝程式用假的，幾秒跑完
 if (Want "u2") {
-  $stick = Join-Path $work "u2-stick"; $srv = Join-Path $work "u2-srv"; $flag = Join-Path $work "u2-unplugged.flag"
-  New-Item -ItemType Directory -Force (Join-Path $stick "babit安裝包"), $srv | Out-Null
-  Copy-Item (Join-Path $repo "usb\Windows安裝.bat") (Join-Path $stick "babit安裝包")
-  $fake = @(
-    'Write-Host "  fake installer"',
-    'Write-Host "  隨身碟用完了，可以拔下來給下一位同學"',
-    ('for ($i = 0; $i -lt 150 -and -not (Test-Path "' + $flag + '"); $i++) { Start-Sleep -Milliseconds 200 }'),
-    'Write-Host ("  after unplug: " + ((& cmd /c echo child-ok 2>&1) | Out-String).Trim())',
-    'Write-Host "  完成！"'
-  ) -join "`r`n"
-  [IO.File]::WriteAllText((Join-Path $srv "install.ps1"), $fake, (New-Object System.Text.UTF8Encoding($true)))
-  $port = 8936
-  $web = Start-Process node -ArgumentList ('"' + (Join-Path $PSScriptRoot "fake_raw.js") + '"'), ('"' + $srv + '"'), $port -PassThru -WindowStyle Hidden
-  $drv = Free-Drive
-  & subst $drv $stick | Out-Null
-  $usbPack = "$drv\babit安裝包"
-  $log = Join-Path $work "u2.log"
-  $unplugged = $false; $p = $null
-  $saved = Set-Envs @{ BABIT_SCRIPT_URL = "http://127.0.0.1:$port/install.ps1" }
-  try {
-    for ($i = 0; $i -lt 50; $i++) { try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/install.ps1" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 } }
-    # 跟按兩下一樣：工作位置是 .bat 所在的資料夾
-    $p = Start-Process cmd -ArgumentList "/c", ('""' + $usbPack + '\Windows安裝.bat" > "' + $log + '" 2>&1"') -WorkingDirectory $usbPack -PassThru -WindowStyle Hidden
-    if (Wait-Log $log $p "可以拔下來" 60) { & subst $drv /d | Out-Null; $unplugged = $true; Set-Content $flag "x" }
-    $null = Wait-Log $log $p "任意鍵|any key" 60
-  } finally {
-    Restore-Envs $saved
-    if (-not $unplugged) { & subst $drv /d 2>$null | Out-Null }
-    if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }   # 停在「按任意鍵」
-    Stop-Process -Id $web.Id -Force -ErrorAction SilentlyContinue
+  foreach ($layout in "top", "inside") {
+    $tag = if2 ($layout -eq "top") "U2" "U2（.bat 放在安裝包資料夾裡面）"
+    $stick = Join-Path $work "u2-stick-$layout"; $srv = Join-Path $work "u2-srv-$layout"; $flag = Join-Path $work "u2-unplugged-$layout.flag"
+    New-Item -ItemType Directory -Force (Join-Path $stick "babit安裝包\windows"), $srv | Out-Null
+    Copy-Item (Join-Path $repo "usb\$batName") (if2 ($layout -eq "top") $stick (Join-Path $stick "babit安裝包"))
+    $fake = @(
+      'Write-Host "  fake installer"',
+      'Write-Host ("  pack: [" + $env:BABIT_PACK + "]")',
+      'Write-Host "  隨身碟用完了，可以拔下來給下一位同學"',
+      ('for ($i = 0; $i -lt 150 -and -not (Test-Path "' + $flag + '"); $i++) { Start-Sleep -Milliseconds 200 }'),
+      'Write-Host ("  after unplug: " + ((& cmd /c echo child-ok 2>&1) | Out-String).Trim())',
+      'Write-Host "  完成！"'
+    ) -join "`r`n"
+    [IO.File]::WriteAllText((Join-Path $srv "install.ps1"), $fake, (New-Object System.Text.UTF8Encoding($true)))
+    $port = 8936
+    $web = Start-Process node -ArgumentList ('"' + (Join-Path $PSScriptRoot "fake_raw.js") + '"'), ('"' + $srv + '"'), $port -PassThru -WindowStyle Hidden
+    $drv = Free-Drive
+    & subst $drv $stick | Out-Null
+    $batDir = if2 ($layout -eq "top") $drv "$drv\babit安裝包"
+    $log = Join-Path $work "u2-$layout.log"
+    $unplugged = $false; $p = $null
+    $saved = Set-Envs @{ BABIT_SCRIPT_URL = "http://127.0.0.1:$port/install.ps1"; BABIT_PACK = $null }
+    try {
+      for ($i = 0; $i -lt 50; $i++) { try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/install.ps1" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 } }
+      # 跟按兩下一樣：工作位置是 .bat 所在的資料夾
+      $p = Start-Process cmd -ArgumentList "/c", ('""' + $batDir + '\' + $batName + '" > "' + $log + '" 2>&1"') -WorkingDirectory ($batDir + "\") -PassThru -WindowStyle Hidden
+      if (Wait-Log $log $p "可以拔下來" 60) { & subst $drv /d | Out-Null; $unplugged = $true; Set-Content $flag "x" }
+      $null = Wait-Log $log $p "任意鍵|any key" 60
+    } finally {
+      Restore-Envs $saved
+      if (-not $unplugged) { & subst $drv /d 2>$null | Out-Null }
+      if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }   # 停在「按任意鍵」
+      Stop-Process -Id $web.Id -Force -ErrorAction SilentlyContinue
+    }
+    $o = Read-Log $log
+    Say-Check ($o.Contains("pack: [$drv\babit安裝包]")) "$tag 按兩下 .bat：安裝包是「babit安裝包」那個資料夾"
+    Say-Check ($unplugged -and ($o -match "after unplug: child-ok")) "$tag 從隨身碟按兩下、照提示拔掉之後：安裝程式還開得起別的程式"
+    Say-Check ($unplugged -and ($o -match "完成！") -and ($o -match "任意鍵|any key") -and ($o -notmatch "找不到|cannot find")) "$tag 拔掉之後 .bat 照樣跑到「按任意鍵」，不用再回隨身碟讀"
   }
-  $o = Read-Log $log
-  Say-Check ($unplugged -and ($o -match "after unplug: child-ok")) "U2 從隨身碟按兩下、照提示拔掉之後：安裝程式還開得起別的程式"
-  Say-Check ($unplugged -and ($o -match "完成！") -and ($o -match "任意鍵|any key") -and ($o -notmatch "找不到|cannot find")) "U2 拔掉之後 .bat 照樣跑到「按任意鍵」，不用再回隨身碟讀"
 }
 
-# U3（只在指定 u3 時跑：全新安裝約 8 GB、幾分鐘，跑完刪掉）：從隨身碟（subst 模擬，用桌面那份安裝包）按兩下 Windows安裝.bat，
-#     說「可以拔下來」就拔掉：證明全新安裝在那之後真的不再讀隨身碟，裝得完、視窗也停在「按任意鍵」。
-#     安裝程式由本機模擬的 GitHub raw 提供（這個 repo 的 install.ps1）；安裝包裡的 .bat 要先換成 usb\ 這一份
+# U3（只在指定 u3 時跑：全新安裝約 8 GB、幾分鐘，跑完刪掉）：從隨身碟（subst 模擬，用桌面那份：安裝包的上一層就是隨身碟最上層）
+#     按兩下最上層的 .bat，說「可以拔下來」就拔掉：證明全新安裝在那之後真的不再讀隨身碟，裝得完、視窗也停在「按任意鍵」。
+#     安裝程式由本機模擬的 GitHub raw 提供（這個 repo 的 install.ps1）；隨身碟最上層的 .bat 要先換成 usb\ 這一份
 if ($only -contains "u3") {
-  $packBat = Join-Path $pack "Windows安裝.bat"
-  $same = (Test-Path $packBat) -and ((Get-FileHash $packBat).Hash -eq (Get-FileHash (Join-Path $repo "usb\Windows安裝.bat")).Hash)
-  Say-Check $same "U3 安裝包裡的 Windows安裝.bat 跟 usb\ 的一樣"
+  $packBat = Join-Path (Split-Path -Parent $pack) $batName
+  $same = (Test-Path -LiteralPath $packBat) -and ((Get-FileHash -LiteralPath $packBat).Hash -eq (Get-FileHash -LiteralPath (Join-Path $repo "usb\$batName")).Hash)
+  Say-Check $same "U3 安裝包旁邊（隨身碟最上層）的 .bat 跟 usb\ 的一樣"
   if ($same) {
     $d = Join-Path $work "u3"; $log = Join-Path $work "u3.log"
     $port = 8936
     $web = Start-Process node -ArgumentList ('"' + (Join-Path $PSScriptRoot "fake_raw.js") + '"'), ('"' + $repo + '"'), $port -PassThru -WindowStyle Hidden
     $drv = Free-Drive
     & subst $drv (Split-Path -Parent $pack) | Out-Null
-    $usbPack = "$drv\" + (Split-Path -Leaf $pack)
     $unplugged = $false; $p = $null; $tPull = $null; $tDone = $null
-    $saved = Set-Envs (With @{ BABIT_DEST = $d; BABIT_SCRIPT_URL = "http://127.0.0.1:$port/install.ps1" })
+    $envs3 = With @{ BABIT_DEST = $d; BABIT_SCRIPT_URL = "http://127.0.0.1:$port/install.ps1" }
+    $envs3["BABIT_PACK"] = $null   # 讓 .bat 自己找旁邊的資料夾
+    $saved = Set-Envs $envs3
     try {
       for ($i = 0; $i -lt 50; $i++) { try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/install.ps1" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 } }
       $t0 = Get-Date
-      $p = Start-Process cmd -ArgumentList "/c", ('""' + $usbPack + '\Windows安裝.bat" > "' + $log + '" 2>&1"') -WorkingDirectory $usbPack -PassThru -WindowStyle Hidden
+      $p = Start-Process cmd -ArgumentList "/c", ('""' + $drv + '\' + $batName + '" > "' + $log + '" 2>&1"') -WorkingDirectory ($drv + "\") -PassThru -WindowStyle Hidden
       if (Wait-Log $log $p "可以拔下來" 900) { & subst $drv /d | Out-Null; $unplugged = $true; $tPull = ((Get-Date) - $t0).TotalSeconds }
       if (Wait-Log $log $p "任意鍵|any key" 900) { $tDone = ((Get-Date) - $t0).TotalSeconds }
     } finally {

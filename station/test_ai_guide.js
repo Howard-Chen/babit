@@ -20,17 +20,32 @@ const firstError = (log) => (log || "").split(/\r?\n/).find((l) => /error/.test(
     process.exit(1);
   }
   say(served.status === 200 && (await served.text()).replace(/\r\n/g, "\n") === text, "GET /ai-guide 回傳 AGENTS.md 的內容");
+  const blocks0 = [...text.matchAll(/```cpp\n([\s\S]*?)```/g)].map((m) => m[1]);
   for (const must of ["#define PANEL", '#include "BatoPixel.h"', "seconds()", "show()", "delay()", "我的範例", "@desc", "#define PORT",
                       "button3", "button4", "buzzer.beep(", "buzzer.tone(", "buzzer.off()", "buzzer.playing()", "buzzer.ready()", "NOTE_C7",
                       // 只看說明書寫程式的 AI 實際卡住、猜錯的地方（2026-11-23 找 3 個代理人試寫的結果）
-                      "1 在左、2 在右", "不是毫秒", "`tone()`", "pitches.h", "音量不能調", "同一格裡問幾次答案都一樣", "randomSeed()", "學員沒要求時不要做暫停"])
+                      "1 在左、2 在右", "不是毫秒", "`tone()`", "pitches.h", "同一格裡問幾次答案都一樣", "randomSeed()", "學員沒要求時不要做暫停"])
     say(text.includes(must), "說明書有寫到「" + must + "」");
+  // 蜂鳴器音量（2026-12-01 加 buzzer.volume()；2026-12-03 巴特實機聽過）：要小聲是調音量，不能再教 AI「音量不能調、改用低的音」；
+  // 實機聽到的範圍也要寫到（太小的數字聽不到、有的音調小了不會變小聲）
+  for (const must of ["buzzer.volume(", "0.2 以下幾乎聽不到", "音色"])
+    say(text.includes(must), "說明書有寫到「" + must + "」");
+  say(!text.includes("音量不能調"), "說明書沒有再說蜂鳴器的音量不能調");
+  // 預設的板子（巴特 2026-12-03 定）：學員沒說就是 16×16 燈板、有四顆按鈕和蜂鳴器的那一版，AI 不要為了這兩件事問學員
+  say(!/就先問|先問學員：板子的下緣/.test(text), "說明書不再叫 AI 問燈板尺寸、問板子是哪一版");
+  for (const must of ["沒說燈板尺寸就用 16×16", "不要問學員板子是哪一版"])
+    say(text.includes(must), "說明書有寫到「" + must + "」");
+  say(blocks0.length > 0 && blocks0.every((b) => /^#define PANEL 16\b/m.test(b)), "範例程式都寫 #define PANEL 16（預設的燈板）");
   // 燈條（2026-11-24，聖誕花圈課）：另一個接口接一條燈條，寫法與「學員沒提到就不要加」都要講到
   for (const must of ["#define STRIP", "strip.dot(", "strip.fill(", "strip.clear()", "strip.fade(", "strip.brightness(", "燈條預覽", "學員說有接燈條時才用", "不要自己開 `Adafruit_NeoPixel`"])
     say(text.includes(must), "說明書有寫到「" + must + "」");
   // 音高（2026-11-25）：跟著唱的音高動的作品用；只看說明書的 AI 要知道聽不出來是 0、怎麼換成音名、八度會錯
   for (const must of ["audio.pitch()", "聽不出音高", "log2f(", "高八度或低八度"])
     say(text.includes(must), "說明書有寫到「" + must + "」");
+  // 魔杖（2026-11-30，聖誕花圈課）：另一片板子用無線喊一聲；寫法、怎麼配對、學員沒提到就不要加
+  for (const must of ["#define WAND", "wand.waved()", "學員說有魔杖時才用", "揮魔杖", "魔杖的編號"])
+    say(text.includes(must), "說明書有寫到「" + must + "」");
+  say(blocks0.some((b) => /#define WAND "/.test(b) && b.includes("wand.waved()")), "有一段示範魔杖：#define WAND、wand.waved()");
   // 新版的板子（2026-11）沒有 C 接口：那支腳是按鈕 4，說明書不能再教 AI 寫 PORT C
   say(!/PORT C\b|（或 `C`）|A／B／C/.test(text), "說明書沒有再提 C 接口");
 

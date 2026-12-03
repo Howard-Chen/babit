@@ -1,11 +1,14 @@
 #!/bin/bash
 # babit 安裝（Mac）：工具鏈從隨身碟的「babit安裝包」離線裝進 ~/babit，程式本身用 git 從 GitHub 下載（幾 MB）。
-# 學員按兩下安裝包裡的 Mac安裝.command，或在「終端機」貼上這一行：
+# 學員在「終端機」貼上這一行（隨身碟最上層的 安裝教學.html 有得複製；按兩下的 Mac安裝.command 會被 macOS 擋，不再放進隨身碟）：
 #   curl -fsSL https://raw.githubusercontent.com/Howard-Chen/babit/main/install.sh | bash
 # 可用環境變數改設定（測試用）：BABIT_DEST、BABIT_PACK、BABIT_REPO、BABIT_BRANCH、BABIT_NO_SHORTCUT=1、BABIT_NEED_GB
 # 重跑是安全的：已經裝好的部分會略過；上次中斷（關視窗、拔隨身碟、沒網路）裝到一半的部分會整個重來。
 # 尚未在 Mac 上實測（2026-10-16 只在 Windows 的 Git Bash 模擬過：tests/install_mac.sh）。
 set -uo pipefail
+# 整支包在 main 裡、最後一行才呼叫：「curl … | bash」是邊下載邊執行，包起來 bash 會先讀完整支才開始跑——
+# 下載到一半斷線時什麼都不會做（不會跑半支程式），中途執行的指令也讀不到還沒跑到的程式。
+main() {
 DEST="${BABIT_DEST:-$HOME/babit}"
 REPO="${BABIT_REPO:-https://github.com/Howard-Chen/babit.git}"
 BRANCH="${BABIT_BRANCH:-main}"
@@ -23,9 +26,18 @@ case "$(uname -m)" in
           [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] && PLAT=mac-arm64 ;;
   *) fail "不支援這台電腦（$(uname -m)）" ;;
 esac
-# Apple 晶片要有 Rosetta 2：arduino-cli 每次編板子的程式都會跑 ctags，而 Mac 版的 ctags 只有 Intel 版
-if [ "$PLAT" = mac-arm64 ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-  fail "這台 Mac 還沒裝 Rosetta 2（編譯板子的程式需要）：在終端機貼上 sudo softwareupdate --install-rosetta --agree-to-license，輸入電腦的登入密碼，裝好再執行一次"
+# Apple 晶片要有 Rosetta 2：arduino-cli 每次編板子的程式都會跑 ctags，而 Mac 版的 ctags 只有 Intel 版。
+# 沒裝就自己裝，學員不用另外貼指令（2026-12-03）：先不用密碼裝；裝不起來再用 sudo（它自己跟終端機要密碼）。
+# softwareupdate 的輸入接到 /dev/null：沒有人可以回答它的問題，也不讓它讀到別的東西。
+has_rosetta() { arch -x86_64 /usr/bin/true 2>/dev/null; }
+if [ "$PLAT" = mac-arm64 ] && ! has_rosetta; then
+  say "安裝 Rosetta 2（Apple 的轉譯程式，編譯板子的程式需要；會同意 Apple 的 Rosetta 授權條款，約一分鐘）…"
+  softwareupdate --install-rosetta --agree-to-license < /dev/null > /dev/null 2>&1
+  if ! has_rosetta; then
+    say "這台 Mac 裝 Rosetta 2 要管理者權限：請輸入這台電腦的登入密碼（打字時畫面不會出現任何字，打完按 Enter）。"
+    sudo softwareupdate --install-rosetta --agree-to-license < /dev/null
+  fi
+  has_rosetta || fail "Rosetta 2 沒有裝成功（編譯板子的程式需要）：在終端機貼上 sudo softwareupdate --install-rosetta --agree-to-license，輸入電腦的登入密碼，裝好再執行一次"
 fi
 
 # 2. 安裝位置要是英文路徑：中文路徑會讓板子端（arduino-cli）編譯失敗
@@ -38,7 +50,7 @@ if [ -z "$PACK" ]; then
     if [ -d "$d/$PLAT" ]; then PACK="$d"; break; fi
   done
 fi
-{ [ -n "$PACK" ] && [ -d "$PACK/$PLAT" ]; } || fail "找不到隨身碟上的「babit安裝包」資料夾：請插上隨身碟再執行一次"
+{ [ -n "$PACK" ] && [ -d "$PACK/$PLAT" ]; } || fail "找不到隨身碟上的「babit安裝包」資料夾：請插上隨身碟再執行一次。隨身碟有插著的話：Mac 問「終端機」要不要取用可卸除式卷宗時要按允許；按到不允許，就到 系統設定 → 隱私權與安全性 → 檔案與檔案夾 → 終端機，打開「可卸除式卷宗」"
 PACK="$(cd "$PACK" && pwd)"
 # 工作位置換到家目錄：從隨身碟按兩下時工作位置在隨身碟上；學員照提示中途拔掉隨身碟後，之後再開的程式會找不到工作位置
 cd "$HOME" 2>/dev/null || cd /
@@ -203,5 +215,7 @@ if [ "${BABIT_NO_SHORTCUT:-}" != 1 ]; then
   ln -sf "$DEST/babit.command" "$HOME/Desktop/babit.command" && say "桌面多了一個「babit.command」。"
 fi
 echo
-say "完成！按兩下桌面的 babit.command 就能開始（第一次可能要按右鍵→打開）。"
+say "完成！按兩下桌面的 babit.command 就能開始。"
 echo
+}
+main

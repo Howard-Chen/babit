@@ -108,6 +108,28 @@ void loop() {
   show();
 }
 `;
+// 音量：buzzer.volume(0–1)。板子上是改方波的佔空比（音高不變），預覽把相對的響度交給工具頁
+const VOLUME = `// 音量
+#define PANEL 8
+#include "BatoPixel.h"
+
+void setup() {
+  begin();
+}
+
+void loop() {
+  float k = knob.value();
+  if (button1.clicked()) buzzer.volume(1);
+  if (button2.clicked()) buzzer.volume(0);
+  if (button3.clicked()) buzzer.volume(0.3f);
+  if (button4.clicked()) buzzer.volume(sqrtf(-1.0f));
+  if (k > 0.9f) buzzer.volume(7);
+  else if (k < 0.1f) buzzer.volume(0.01f);
+  else if (k < 0.3f) buzzer.volume(-3);
+  buzzer.tone(1000);
+  show();
+}
+`;
 // 第一版的板子有 C 接口（GPIO4），新版那支腳是按鈕 4：舊程式寫 PORT C 還是要編得過（那時候按鈕 4 停用）
 const PORT_C = SKETCH.replace("#define PANEL 8", "#define PANEL 8\n#define PORT C");
 
@@ -237,6 +259,42 @@ async function compile(kind, code) {
     press(0, 0, 1, 0);
     say(me._bp_buzzer_hz() === 1000 && (me._bp_warn() & 8) === 8, "buzzer.beep(1000, 200)：照樣響，但提醒「單位是秒」（很可能把毫秒當成秒；提醒代碼 " + me._bp_warn() + "）");
   }
+
+  console.log("── 音量：buzzer.volume(0–1)，音高不變（板子改方波的佔空比，滿格是一半＝512/1024）");
+  const vp = await compile("preview", VOLUME);
+  if (!vp.ok) say(false, "buzzer.volume() 的程式預覽要編得過：" + errors(vp.log));
+  else {
+    const mv = await loadModule(vp.js);
+    let fv = 0;
+    const go = (n = 1) => { for (let i = 0; i < n; i++) { fv++; mv._bp_tick(fv / 60); } };
+    const press = (b1, b2, b3, b4) => { mv._bp_input_set(0.5, b1, b2, b3, b4); go(); mv._bp_input_set(0.5, 0, 0, 0, 0); go(); };
+    const knobTo = (k) => { mv._bp_input_set(k, 0, 0, 0, 0); go(3); };
+    const f = (name) => (typeof mv[name] === "function" ? mv[name]() : NaN);
+    const vol = () => f("_bp_buzzer_volume"), duty = () => f("_bp_buzzer_duty"), level = () => f("_bp_buzzer_level");
+    const near = (a, b) => Math.abs(a - b) < 1e-4;
+    go();
+    const v0 = vol(), d0 = duty();
+    say(v0 > 0 && v0 < 1 && d0 >= 1 && d0 < 512 && near(level(), 1),
+        `沒設定過：預設音量比最大聲小（音量 ${v0}、佔空比 ${d0}/1024），預覽照原本的大小聲（相對響度 ${level()}）`);
+    press(1, 0, 0, 0);
+    say(vol() === 1 && duty() === 512 && level() > 1, `buzzer.volume(1)：最大聲＝佔空比一半（${duty()}/1024；相對響度 ${level()}）`);
+    press(0, 0, 1, 0);
+    const d3 = duty();
+    say(near(vol(), 0.3) && d3 >= 1 && d3 < 512 && level() > 0, `buzzer.volume(0.3)：比最大聲小（佔空比 ${d3}/1024；相對響度 ${level()}）`);
+    press(0, 0, 0, 1);
+    say(near(vol(), 0.3) && duty() === d3, "給的不是數字：音量不變（" + vol() + "）");
+    press(0, 1, 0, 0);
+    say(vol() === 0 && duty() === 0 && level() === 0 && mv._bp_buzzer_hz() === 1000,
+        `buzzer.volume(0)：沒聲音（佔空比 ${duty()}、相對響度 ${level()}），程式要的頻率照樣在（${mv._bp_buzzer_hz()} Hz）`);
+    knobTo(0.95);
+    say(vol() === 1 && duty() === 512, "超過 1：當成 1（" + vol() + "）");
+    knobTo(0.2);
+    say(vol() === 0 && duty() === 0, "負的：當成 0（" + vol() + "）");
+    knobTo(0.02);
+    say(vol() > 0 && duty() >= 1 && duty() < d3 && level() > 0, `很小但不是 0（0.01）：還是有一點聲音（佔空比 ${duty()}/1024）`);
+  }
+  const vf = await compile("firmware", VOLUME);
+  say(vf.ok, "buzzer.volume() 的程式板子端也編得過" + (vf.ok ? "" : "：\n" + errors(vf.log)));
 
   console.log("── 舊程式的 #define PORT C（第一、二版板子的 C 接口＝GPIO4，那支腳不能同時當按鈕 4）");
   const pcv = await compile("preview", PORT_C);

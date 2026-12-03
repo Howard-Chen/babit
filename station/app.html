@@ -76,6 +76,9 @@
   .stripbox { width:480px; display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
   .right.dbg .stripbox { display:none; }
   .stripbox .mini { padding:4px 10px; font-size:12px; font-weight:500; }
+  /* 收合鈕旁邊：「揮魔杖」按鈕（程式開頭有 #define WAND 才出現；預覽沒有無線，用它代替揮魔杖） */
+  .striprow { display:flex; align-items:center; gap:8px; }
+  .striprow [hidden] { display:none; }
   .stripbox .mini.has:not(.on) { --kl:#a8780c; box-shadow:inset 0 0 0 2px var(--amber), inset 0 2px 0 rgba(255,255,255,.55), 0 3px 0 var(--ke), 0 5px 6px rgba(0,0,0,.28); }
   #stripcv { background:var(--window); border-radius:6px; margin:0 0 2px;
              box-shadow:0 0 0 2px #1b1c1b, 0 0 0 5px #b8b5ab, 0 0 0 6px #87847a; }
@@ -243,7 +246,10 @@
 <div class="right">
   <canvas id="m" width="480" height="480"></canvas>
   <div class="stripbox" id="stripbox">
-    <button id="striptoggle" class="mini" type="button" aria-expanded="false" title="燈條：程式開頭寫 #define STRIP 60，另一個接口就可以接一條 60 顆的燈條，用 strip.dot(第幾顆, 顏色)、strip.fill(顏色) 畫。點一下展開或收起燈條的預覽">▸ 燈條預覽</button>
+    <div class="striprow">
+      <button id="striptoggle" class="mini" type="button" aria-expanded="false" title="燈條：程式開頭寫 #define STRIP 60，另一個接口就可以接一條 60 顆的燈條，用 strip.dot(第幾顆, 顏色)、strip.fill(顏色) 畫。點一下展開或收起燈條的預覽">▸ 燈條預覽</button>
+      <button id="wandbtn" class="mini" type="button" hidden title="魔杖：程式開頭寫了 #define WAND，板子會用無線等魔杖揮。預覽沒有無線，按這顆代替揮一下魔杖（程式用 wand.waved() 讀）">🪄 揮魔杖</button>
+    </div>
     <canvas id="stripcv" width="480" height="24" hidden></canvas>
     <div id="stripnote" hidden></div>
   </div>
@@ -642,6 +648,7 @@ function stripAttach(mod) {
   strip.n = mod && mod._bp_strip_count ? mod._bp_strip_count() : 0;      // 舊的預覽模組沒有這個函式：當成沒有燈條
   strip.ptr = strip.n ? mod._bp_strip_buffer() : 0;
   strip.port = strip.n ? (mod._bp_strip_pin() === 3 ? "B" : "A") : "";
+  wandBtn.hidden = !(mod && mod._bp_wand_on && mod._bp_wand_on());        // 這份程式有沒有用魔杖
   stripRender();
 }
 // 每一格：展開著而且程式有燈條才畫。亮度跟燈板的預覽同一個算法（strip.brightness() 調低就變暗，預設亮度＝原本的樣子）
@@ -658,6 +665,9 @@ function stripDraw(mod) {
     stripCtx.fill();
   }
 }
+// 魔杖（程式開頭的 #define WAND "…"）：預覽沒有無線，按這顆＝魔杖揮了一下（下一格 wand.waved() 是 true）
+const wandBtn = document.getElementById("wandbtn");
+wandBtn.addEventListener("click", () => { if (state.mod && state.mod._bp_wand_wave) state.mod._bp_wand_wave(); });
 stripBtn.addEventListener("click", () => {
   strip.open = !strip.open;
   try { if (strip.open) localStorage.setItem(STRIP_KEY, "1"); else localStorage.removeItem(STRIP_KEY); } catch (_) { /* 瀏覽器不給存：這次開頁有效就好 */ }
@@ -687,9 +697,11 @@ window.__bpInput = input;   // 測試用
 // 選擇記在瀏覽器裡，重新整理後還是一樣。
 //   hz ＝程式現在要它響的頻率（畫面上顯示的，靜音時照樣顯示：學員看得出程式有在叫它響）
 //   out＝真的送到喇叭的頻率：靜音、使用者還沒點過頁面（瀏覽器規定點過才能出聲）、分頁收起來（畫面不再更新，沒人會去停它）時是 0
-const BUZZ_VOLUME = 0.04;
+//   level＝程式設的音量（buzzer.volume）跟預設音量比的響度：沒設定過是 1＝喇叭照 BUZZ_VOLUME；設大聲最多到 BUZZ_LEVEL_MAX 倍
+//          （板子上最大聲大約是預設的 5 倍，教室裡的喇叭不跟到那麼大）；volume(0) 是 0＝喇叭沒聲音，畫面照樣顯示頻率
+const BUZZ_VOLUME = 0.04, BUZZ_LEVEL_MAX = 3;
 const BUZZ_MUTE_KEY = "babit-buzz-muted";
-const buzz = { hz: 0, out: 0, ac: null, osc: null, gain: null, gestured: false, muted: false, broken: false };
+const buzz = { hz: 0, out: 0, level: 1, outGain: 0, ac: null, osc: null, gain: null, gestured: false, muted: false, broken: false };
 try { buzz.muted = localStorage.getItem(BUZZ_MUTE_KEY) === "1"; } catch (_) { /* 瀏覽器不給存：每次開頁都是有聲音 */ }
 const buzzHud = document.getElementById("buzzhud");
 for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { buzz.gestured = true; }, { capture: true });
@@ -698,8 +710,9 @@ function buzzerHud() {
   buzzHud.classList.toggle("muted", buzz.muted);
   buzzHud.setAttribute("aria-pressed", buzz.muted ? "true" : "false");
 }
-function buzzerSet(hz) {
+function buzzerSet(hz, level = 1) {
   if (!(hz > 0)) hz = 0;
+  buzz.level = level >= 0 ? Math.min(level, BUZZ_LEVEL_MAX) : 1;   // 讀不到（舊的預覽模組）當成預設音量
   if (hz !== buzz.hz) { buzz.hz = hz; buzzerHud(); }
   buzzerApply();
 }
@@ -707,7 +720,8 @@ function buzzerSet(hz) {
 // 就算程式要的頻率一直沒變，也會馬上響（以前只在頻率改變時才去開喇叭，一直響同一個音的程式點了頁面也沒聲音）
 function buzzerApply() {
   const want = buzz.muted || !buzz.gestured || buzz.broken || document.visibilityState === "hidden" ? 0 : buzz.hz;
-  if (want === buzz.out) return;
+  const gain = want ? BUZZ_VOLUME * buzz.level : 0;
+  if (want === buzz.out && gain === buzz.outGain) return;
   try {
     if (!buzz.ac) {
       buzz.ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -722,9 +736,9 @@ function buzzerApply() {
     if (want && buzz.ac.state === "suspended") buzz.ac.resume().catch(() => {});
     const now = buzz.ac.currentTime;
     if (want) buzz.osc.frequency.setValueAtTime(want, now);
-    buzz.gain.gain.setTargetAtTime(want ? BUZZ_VOLUME : 0, now, 0.003);   // 3 毫秒淡入淡出，開關時才不會「啪」一聲
-    buzz.out = want;
-  } catch (_) { buzz.broken = true; buzz.out = 0; }   // 這個瀏覽器不能出聲：畫面上的頻率照樣顯示，之後不再試
+    buzz.gain.gain.setTargetAtTime(gain, now, 0.003);   // 3 毫秒淡入淡出，開關時才不會「啪」一聲
+    buzz.out = want; buzz.outGain = gain;
+  } catch (_) { buzz.broken = true; buzz.out = 0; buzz.outGain = 0; }   // 這個瀏覽器不能出聲：畫面上的頻率照樣顯示，之後不再試
 }
 buzzHud.addEventListener("click", () => {
   buzz.muted = !buzz.muted;
@@ -750,7 +764,7 @@ function frame(now) {
   // 蜂鳴器：程式現在要它響的頻率。這兩種時候預覽不出聲——新的程式編譯失敗（舊的預覽還在跑，一邊看錯誤訊息一邊被吵）、
   // 除錯模式接著板子（看的、聽的都是板子；預覽在背景跑，不能跟板子一起響）
   const hz = state.mod._bp_buzzer_hz();
-  buzzerSet(state.failed || (dbg.on && dbg.port) ? 0 : hz);
+  buzzerSet(state.failed || (dbg.on && dbg.port) ? 0 : hz, state.mod._bp_buzzer_level ? state.mod._bp_buzzer_level() : 1);
   state.ticks++;
   if (state.ticks === 10 || state.ticks % 60 === 0) {   // 跑幾格後看有沒有「預覽正常、板子會出問題」的寫法
     const w = state.mod._bp_warn();
@@ -860,6 +874,8 @@ const MANUAL_HINT =
 2. 再按一次「⚡ 燒錄到板子」，在跳出的視窗選新的序列埠
 3. 燒錄完成後按一下 RESET 讓程式開始跑`;
 
+const BOARD_CHIP = "ESP32-S3";       // 巴比特燈板的晶片（esptool-js 握手後的 chip.CHIP_NAME）：燒錄前核對，見 flash()
+
 const panelOfCode = (code) => { const m = code.match(/^[ \t]*#[ \t]*define[ \t]+PANEL[ \t]+(\d+)/m); return m ? Number(m[1]) : null; };
 
 // 燒完讓板子重開、跑新程式：ESP32-S3 內建 USB 看到 RTS=1（DTR=0）就重開，放開 RTS 後正常開機（DTR=0 不會進燒錄模式）。
@@ -910,6 +926,16 @@ async function flash() {
     });
     setFw("連線中（與板子握手）…");
     await loader.main();
+    // 選序列埠的視窗裡，別的 ESP32 板子（聖誕花圈課的魔杖是 ESP32-C3）跟燈板長得一樣：握手後看晶片，不是燈板的就不燒，
+    // 不然燈板的韌體會寫進那塊板子。握手時它已經被切進燒錄模式，送重開訊號讓它回去跑原本的程式
+    const chip = loader.chip && loader.chip.CHIP_NAME;
+    if (chip !== BOARD_CHIP) {
+      await resetBoard(transport);
+      setFw("✗ 沒有燒錄：選到的不是巴比特燈板");
+      showLog(`選到的序列埠不是巴比特燈板：那塊板子的晶片是 ${chip || "認不出來的型號"}，燈板是 ${BOARD_CHIP}。\n沒有燒錄，那塊板子裡原本的程式還在。\n\n` +
+              `請再按一次「⚡ 燒錄到板子」，在跳出的視窗選燈板的序列埠。\n分不出哪一個是燈板時：先把另一塊板子的 USB 線拔掉，視窗裡剩下的那個就是燈板。`);
+      return;
+    }
     setFw("燒錄中 0%");
     await loader.writeFlash({
       fileArray: [{ data: binStr, address: 0x0 }],
@@ -1120,8 +1146,10 @@ async function loadCheckSketch() {
 }
 async function setDebug(on) {
   if (on) {
-    // 程式改過時先問：按「取消」保留目前的程式，只把右邊換成文字視窗（看學員自己用 Serial 印的東西）
-    const load = !isDirty() || confirm("載入「零件檢查」會蓋掉目前的程式碼，確定嗎？\n" +
+    // 程式改過時先問：按「取消」保留目前的程式，只把右邊換成文字視窗（看學員自己用 Serial 印的東西）。
+    // 魔杖的程式（#define WAND）沒改過也問：魔杖的編號要留著這份程式、在文字視窗看板子印的 [wand] 那一行
+    const usesWand = /^[ \t]*#[ \t]*define[ \t]+WAND\b/m.test(codeEl.value);
+    const load = !(isDirty() || usesWand) || confirm("載入「零件檢查」會蓋掉目前的程式碼，確定嗎？\n" +
       "（按「取消」：保留目前的程式，只把右邊換成文字視窗，看它用 Serial 印出來的東西）");
     if (load && !(await loadCheckSketch())) return;
     dbg.on = true; dbg.text = ""; serialOut.textContent = "";

@@ -294,6 +294,21 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     await page.click("#buzzhud"); await frames(4);
     bz = await buzzNow();
     say(!bz.muted && bz.out === 880 && /🔔 880 Hz/.test(bz.hud) && (await stored()) !== "1", "再按一下：恢復出聲（「" + bz.hud + "」）");
+
+    // 音量（buzzer.volume）：預覽的喇叭跟著變。沒設定過＝原本的大小聲；volume(1) 比較大聲（有上限，教室裡不能太吵）；
+    // volume(0) 喇叭沒聲音，畫面照樣顯示程式要它響的頻率
+    await setCodeAndRun(prog(8, "void setup() {\n  begin();\n}\n\nvoid loop() {\n  if (button3.clicked()) buzzer.volume(0);\n  if (button4.clicked()) buzzer.volume(1);\n" +
+      "  buzzer.tone(880);\n  clear();\n  dot(0, 0, RED);\n  show();\n}\n"));
+    await frames(6);
+    const gainNow = () => page.evaluate(() => window.__bpBuzz.outGain);
+    const g0 = await gainNow();
+    say(Math.abs(g0 - 0.04) < 1e-6, "沒設定音量：喇叭照原本的大小聲（" + g0 + "）");
+    await page.click("#btn4"); await frames(6);
+    const g1 = await gainNow();
+    say(g1 > g0 * 1.5 && g1 <= 0.04 * 3 + 1e-6, "buzzer.volume(1)：喇叭比較大聲，但不超過原本的 3 倍（" + g0 + " → " + g1 + "）");
+    await page.click("#btn3"); await frames(6);
+    bz = await buzzNow();
+    say((await gainNow()) === 0 && bz.hz === 880 && /🔔 880 Hz/.test(bz.hud), "buzzer.volume(0)：喇叭沒聲音，畫面照樣顯示「" + bz.hud + "」");
     const rowFits = await page.evaluate(() => { const row = document.getElementById("inputs").getBoundingClientRect(), col = document.querySelector(".right").getBoundingClientRect(); return row.left >= col.left && row.right <= col.right; });
     say(rowFits, "顯示頻率時，旋鈕、按鈕、靜音鍵那一列沒有超出右邊的欄位");
     // 重新整理頁面：還是靜音
@@ -698,6 +713,7 @@ export class Transport {
 }
 export class ESPLoader {
   constructor() {}
+  get chip() { return { CHIP_NAME: window.__chipName || "ESP32-S3" }; }
   async main() { log("main"); }
   async writeFlash(o) { o.reportProgress(0, 1, 1); log("write"); }
 }`;
@@ -732,6 +748,25 @@ export class ESPLoader {
       await fp.evaluate(() => { window.__dropOnReset = true; });
       r = await flashOnce();
       say(/燒錄完成/.test(r.stat) && seq(r) === WANT, "板子一重開 USB 就斷線（放開 RTS 時出錯）：照樣顯示燒錄完成、關序列埠：" + seq(r));
+
+      // 選到的不是燈板：選序列埠的視窗裡，別的 ESP32 板子（聖誕花圈課的魔杖是 ESP32-C3）跟燈板長得一樣。
+      // 握手後看晶片，不是 ESP32-S3 就不燒（不然燈板的韌體會寫進魔杖）
+      await fp.evaluate(() => { window.__dropOnReset = false; window.__chipName = "ESP32-C3"; });
+      await fp.$eval("#fwstat", (el) => { el.textContent = ""; });
+      await fp.click("#flash");
+      await fp.waitForFunction(() => /燒錄完成|燒錄失敗|沒有燒錄/.test(document.getElementById("fwstat").textContent) &&
+        !document.getElementById("flash").disabled, { timeout: 240000 });
+      r = await fp.evaluate(() => {
+        const el = document.getElementById("log");
+        return { sig: window.__sig || [], stat: document.getElementById("fwstat").textContent, log: el.offsetParent ? el.textContent : "" };
+      });
+      say(!seq(r).includes("write") && /沒有燒錄/.test(r.stat), "選到的板子晶片不是 ESP32-S3（魔杖是 ESP32-C3）：不燒錄（" + seq(r) + "；" + r.stat + "）");
+      say(seq(r) === "main → DTR=0 → RTS=1 → RTS=0 → close", "沒燒的那塊板子也送重開訊號再關序列埠（握手時它被切進燒錄模式，要讓它回去跑原本的程式）：" + seq(r));
+      say(/ESP32-C3/.test(r.log) && /ESP32-S3/.test(r.log) && !/BOOT/.test(r.log),
+          "說明寫出那塊板子的晶片和燈板的晶片，不顯示按 BOOT 的手動步驟：" + JSON.stringify(r.log.slice(0, 60)));
+      await fp.evaluate(() => { window.__chipName = "ESP32-S3"; });
+      r = await flashOnce();
+      say(seq(r) === WANT && /燒錄完成/.test(r.stat), "換回燈板（ESP32-S3）：照常燒錄：" + seq(r));
       say(!fpErrors.length, "燒錄那一頁沒有 JavaScript 錯誤" + (fpErrors.length ? "：" + fpErrors.join("；") : ""));
       await fp.close();
     }

@@ -41,7 +41,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
-const { normalize, prepareSketch, checkSketch, panelOf } = require("./sketch_prep.js");
+const { normalize, prepareSketch, checkSketch, panelOf, radioOf } = require("./sketch_prep.js");
 const { SIZE_DIRS, MY_DIR, exampleId, listExamples, resolveExample, validName } = require("./catalog.js");
 const { resolveTools } = require("./toolpaths.js");
 const { createFwQueue } = require("./fw_queue.js");
@@ -104,6 +104,9 @@ const MAX_WAITING = CLOUD ? 8 : Infinity;
 const limitMs = (v, dflt) => { const n = Math.floor(Number(v)); return n >= 500 ? n : dflt; };
 const PREVIEW_TIMEOUT = limitMs(process.env.BATOPIXEL_PREVIEW_TIMEOUT, CLOUD ? 20000 : 120000);
 const FW_TIMEOUT = limitMs(process.env.BATOPIXEL_FW_TIMEOUT, CLOUD ? 90000 : 180000);
+// 有無線的程式（魔杖，radioOf）每台電腦第一次編要把無線的函式庫整個編過：147 實測 132 秒，慢的筆電會超過上面的 180 秒。
+// 被停掉的話這次寫的檔案會刪掉、下次又從頭來，永遠編不完，所以另外給寬一點的上限（之後每次約 25 秒）
+const FW_TIMEOUT_RADIO = limitMs(process.env.BATOPIXEL_FW_TIMEOUT_RADIO, CLOUD ? 240000 : 600000);
 const tooSlow = (limit) => `error: 這段程式編譯超過 ${Math.round(limit / 1000)} 秒，編譯站把它停掉了。` +
   "通常是程式在「編譯的時候」做了很大量的計算（constexpr、很深的樣板或巨集）：請 AI 改成在 setup() 裡計算。";
 // 誰送來的請求才收（gate.js）
@@ -114,8 +117,10 @@ catch (e) { fatal(e.message); }
 const TMP = path.join(ROOT, "tmp", String(PORT));
 // 韌體照槽分開編（見 compileFirmware）：槽 0 在 tmp/<連接埠>/fw（離線版只有這一個，位置跟以前一樣），其他的在 fw-slot<槽號>。
 // 資料夾名稱不能是「fw 加數字」：那是舊版每編一次留一份的樣子，啟動時會被當成舊暫存清掉（build_cleanup.js）
-const fwPlace = (slot) => {
-  const tag = slot ? "fw-slot" + slot : "fw", dir = path.join(TMP, tag);
+// 有無線的程式（魔杖 #define WAND，見 sketch_prep.js 的 radioOf）另外放在後面加 -radio 的資料夾：兩種輪流在同一個資料夾編的話，
+// arduino-cli 每次都把無線的函式庫整個重編（147 實測：沒無線 → 有無線那一次 118 秒，一直編有無線的只要 26 秒）
+const fwPlace = (slot, radio) => {
+  const tag = (slot ? "fw-slot" + slot : "fw") + (radio ? "-radio" : ""), dir = path.join(TMP, tag);
   // mark＝韌體編到一半的記號（內容＝開始編的時間）：編譯站在編譯中被關掉，下次啟動時補刪那次寫了一半的建置檔案
   return { sketch: path.join(dir, "sketch"), out: path.join(dir, "out"), temp: path.join(dir, "temp"),
            mark: path.join(ROOT, "tmp", PORT + "." + tag + "-compiling") };
@@ -132,22 +137,27 @@ function fwEnv(place) {
   return Object.assign(env, { TMP: place.temp, TEMP: place.temp, TMPDIR: place.temp });
 }
 const BUILD_CACHES = buildCacheDirs({ tools: path.join(ROOT, "..", "tools") });
-try {
-  for (const name of fs.readdirSync(path.join(ROOT, "tmp"))) {
-    const m = name.match(/^(\d+)\.fw(?:-slot(\d+))?-compiling$/);
-    if (!m || Number(m[1]) !== PORT) continue;
-    const place = fwPlace(Number(m[2] || 0));
-    try {
-      const since = Number(fs.readFileSync(place.mark, "utf8"));
-      const d = since && findBuildDir(BUILD_CACHES, place.sketch);
-      if (d) pruneSince(d, since - 2000);
-    } catch (_) {}
-    fs.rmSync(place.mark, { force: true });
-  }
-} catch (_) {}
-
-fs.rmSync(TMP, { recursive: true, force: true });
-fs.mkdirSync(TMP, { recursive: true });
+// 啟動時的清理：上次編到一半就被關掉的那一份補刪（FW_MARK）、暫存資料夾清空。
+// 一定要等連接埠確定是自己的才做（server.listen 成功之後）：同一個連接埠已經有編譯站在跑時，這裡清的是「它」正在編的檔案——
+// 2026-11-30 整套測試在別的對話佔用的 8949 上又開一個站，新站還沒發現連接埠被佔就先清了，對方第一次編魔杖韌體的
+// build_opt.h 被刪掉，g++ 回「cannot specify '-o' with '-c', '-S' or '-E' with multiple files」。
+function cleanAtStartup() {
+  try {
+    for (const name of fs.readdirSync(path.join(ROOT, "tmp"))) {
+      const m = name.match(/^(\d+)\.fw(?:-slot(\d+))?(-radio)?-compiling$/);
+      if (!m || Number(m[1]) !== PORT) continue;
+      const place = fwPlace(Number(m[2] || 0), !!m[3]);
+      try {
+        const since = Number(fs.readFileSync(place.mark, "utf8"));
+        const d = since && findBuildDir(BUILD_CACHES, place.sketch);
+        if (d) pruneSince(d, since - 2000);
+      } catch (_) {}
+      fs.rmSync(place.mark, { force: true });
+    }
+  } catch (_) {}
+  fs.rmSync(TMP, { recursive: true, force: true });
+  fs.mkdirSync(TMP, { recursive: true });
+}
 
 let seq = 0;
 // 預覽與韌體各自排隊（韌體慢不擋預覽），規則見 fw_queue.js。回給工具頁的結果帶上用的是第幾個槽
@@ -246,7 +256,8 @@ function librarySignature() {
 // slot＝用第幾個槽（fw_queue.js）：同時編的每一份有自己的 sketch 資料夾（arduino-cli 的建置資料夾也就各自一個，不會互相蓋）。
 // 離線版只有槽 0。每個槽第一次編比較久（要建自己的建置資料夾，ESP32 核心是共用的不用重編），之後一樣沿用上次的結果
 function compileFirmware(code, signal, slot = 0) {
-  const place = fwPlace(slot), FW_SKETCH = place.sketch, FW_MARK = place.mark;   // arduino-cli 規定：資料夾名稱＝.ino 檔名
+  const radio = radioOf(code), limit = radio ? FW_TIMEOUT_RADIO : FW_TIMEOUT;
+  const place = fwPlace(slot, radio), FW_SKETCH = place.sketch, FW_MARK = place.mark;   // arduino-cli 規定：資料夾名稱＝.ino 檔名
   const pruneFwBuild = (since) => { const d = findBuildDir(BUILD_CACHES, FW_SKETCH); if (d) pruneSince(d, since - 2000); };   // 2 秒：檔案時間的精度
   return new Promise((resolve) => {
     // 快取鍵＝學員程式＋函式庫：任一改變都要重編，否則會燒到舊韌體
@@ -265,7 +276,7 @@ function compileFirmware(code, signal, slot = 0) {
     let stopped = false, slow = false;
     const stop = () => { stopped = true; killTree(child.pid); };
     // 編太久也是整串停掉（arduino-cli 連同它開的編譯器）
-    const timer = setTimeout(() => { slow = true; killTree(child.pid); }, FW_TIMEOUT);
+    const timer = setTimeout(() => { slow = true; killTree(child.pid); }, limit);
     const child = execFile(
       CLI, args,
       // Mac、Linux：自成一個程式群組，停的時候整群一起停
@@ -279,7 +290,7 @@ function compileFirmware(code, signal, slot = 0) {
         if (stopped) {
           res = { ok: false, superseded: true };
         } else if (slow) {
-          res = { ok: false, log: tooSlow(FW_TIMEOUT) };
+          res = { ok: false, log: tooSlow(limit) };
         } else if (err) {
           res = { ok: false, log: cleanLog((stderr || "") + "\n" + (stdout || ""), [FW_SKETCH]) };
         } else {
@@ -688,7 +699,13 @@ function handle(req, res) {
   res.end("not found");
 }
 
+// 連接埠被佔用（多半是另一個編譯站還開著）：說清楚就結束，不碰任何檔案
+server.on("error", (e) => {
+  if (e && e.code === "EADDRINUSE") fatal(`連接埠 ${PORT} 已經有別的程式在用（多半是另一個編譯站還開著）：先關掉它，或用環境變數 BATOPIXEL_PORT 換一個連接埠`);
+  throw e;
+});
 server.listen(PORT, BIND, () => {
+  cleanAtStartup();   // 這時連接埠確定是自己的；同步做完才會開始處理請求
   console.log(`Babit 編譯站 → http://localhost:${PORT}`);
   currentVersion().then((v) => console.log(`  部署目標：${v.label}${v.source ? " · " + v.source : ""}${v.dirty ? "（有還沒 commit 的修改）" : ""}`));
   if (CLOUD) console.log(`  雲端模式：綁 ${BIND}:${PORT}；對外的網址 ${process.env.BATOPIXEL_ORIGINS || "（沒設定：只有主機自己連得到）"}；` +

@@ -25,6 +25,10 @@ void bp_tick(float t) {
   bp_tilt_poll();       // 預覽沒有 IMU：模擬左右搖擺（JS 用 bp_tilt_set 指定時改用指定值）
   bp_inputs_poll();     // 旋鈕、按鈕：工具頁的滑桿與按鈕（bp_input_set）
   bp_buzzer_poll();     // 蜂鳴器：beep() 的時間到了就停
+#ifdef BP_WAND
+  if (!bp_setup_done) bp_wand_ok = true;   // 預覽沒有無線：一律當成開好了
+  bp_wand_poll();       // 魔杖：工具頁的「揮魔杖」按鈕（bp_wand_wave）
+#endif
   if (!bp_setup_done) {
     bp_setup_done = true;
     setup();
@@ -90,6 +94,40 @@ int bp_strip_wire(int r, int g, int b, float k, int bri, int order, int j) {
 EMSCRIPTEN_KEEPALIVE
 int bp_strip_order() { return BP_STRIP_COLOR_ORDER; }
 
+// 魔杖（學員程式的 #define WAND "…"）：工具頁看 bp_wand_on 決定要不要出現「揮魔杖」按鈕，按了呼叫 bp_wand_wave。
+// bp_wand_feed 給測試用：餵一個假的封包（魔杖編號的前三組、後三組、開頭、第幾次重送、被揮醒幾次、長度、現在幾毫秒），
+// 走跟板子一樣的判斷（bp_wand_accept），回傳 0＝不是魔杖的封包、1＝新的一揮、2＝重送、3＝不在名單上
+#ifdef BP_WAND
+EMSCRIPTEN_KEEPALIVE
+int bp_wand_on() { return 1; }
+
+EMSCRIPTEN_KEEPALIVE
+void bp_wand_wave() { bp_wand_press(); }
+
+EMSCRIPTEN_KEEPALIVE
+int bp_wand_feed(int macHi, int macLo, int magic, int seq, int wake, int len, int nowMs) {
+  const uint8_t mac[6] = { (uint8_t)(macHi >> 16), (uint8_t)(macHi >> 8), (uint8_t)macHi, (uint8_t)(macLo >> 16), (uint8_t)(macLo >> 8), (uint8_t)macLo };
+  uint8_t pkt[32] = {0};
+  const uint32_t mg = (uint32_t)magic, wk = (uint32_t)wake;
+  pkt[0] = (uint8_t)mg; pkt[1] = (uint8_t)(mg >> 8); pkt[2] = (uint8_t)(mg >> 16); pkt[3] = (uint8_t)(mg >> 24);
+  pkt[4] = 1; pkt[5] = (uint8_t)seq;
+  pkt[8] = (uint8_t)wk; pkt[9] = (uint8_t)(wk >> 8); pkt[10] = (uint8_t)(wk >> 16); pkt[11] = (uint8_t)(wk >> 24);
+  return bp_wand_accept(mac, pkt, len > 32 ? 32 : len, (uint32_t)nowMs);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int bp_wand_list_size() { if (bp_wand_n < 0) bp_wand_parse(); return bp_wand_n; }
+
+EMSCRIPTEN_KEEPALIVE
+int bp_wand_list_bad() { if (bp_wand_n < 0) bp_wand_parse(); return bp_wand_bad ? 1 : 0; }
+#else
+EMSCRIPTEN_KEEPALIVE
+int bp_wand_on() { return 0; }
+
+EMSCRIPTEN_KEEPALIVE
+void bp_wand_wave() {}
+#endif
+
 // 畫面座標 → 燈條上的第幾顆（板子送燈用的 bp_index，見 BatoPixel.h「燈板接線」）：測試核對燈板接線
 EMSCRIPTEN_KEEPALIVE
 int bp_led_index(int x, int y) { return bp_index(x, y); }
@@ -120,6 +158,15 @@ void bp_input_set(float knob, int b1, int b2, int b3, int b4) { bp_input_overrid
 // 蜂鳴器現在該響的頻率（Hz，0＝沒出聲）：工具頁每格讀一次，用電腦的喇叭發聲
 EMSCRIPTEN_KEEPALIVE
 float bp_buzzer_hz() { return bp_buzz_hz; }
+
+// 蜂鳴器的音量：buzzer.volume() 設的值（0–1）、板子上對應的佔空比（0–512，1024 的一半最大聲）、
+// 跟預設音量比的響度（預設＝1、最大聲約 5、0＝沒聲音）——工具頁用最後這個調喇叭的大小聲
+EMSCRIPTEN_KEEPALIVE
+float bp_buzzer_volume() { return bp_buzz_vol; }
+EMSCRIPTEN_KEEPALIVE
+int bp_buzzer_duty() { return (int)bp_buzz_duty_of(bp_buzz_vol); }
+EMSCRIPTEN_KEEPALIVE
+float bp_buzzer_level() { return bp_buzz_amp_of(bp_buzz_vol) / bp_buzz_amp_of(BP_BUZZ_VOLUME); }
 
 // 測試用：假裝板子上沒有蜂鳴器（0）或有（1）。板子在 begin() 時自己偵測；預覽一律當成有
 EMSCRIPTEN_KEEPALIVE

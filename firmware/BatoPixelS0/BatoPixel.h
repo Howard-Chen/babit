@@ -10,13 +10,19 @@
 // 畫圖、聲音分析、傾斜的換算兩端共用同一份實作，杜絕語意漂移。
 #pragma once
 
-// 學員的 PANEL、PORT、STRIP 是很通用的名字：引入系統與核心的標頭檔時先收起來，免得撞到裡面同名的東西
+// 魔杖（#define WAND "…"）：有寫才把無線（Wi-Fi、ESP-NOW）編進來，見下面「魔杖」
+#ifdef WAND
+#define BP_WAND 1
+#endif
+// 學員的 PANEL、PORT、STRIP、WAND 是很通用的名字：引入系統與核心的標頭檔時先收起來，免得撞到裡面同名的東西
 #pragma push_macro("PANEL")
 #pragma push_macro("PORT")
 #pragma push_macro("STRIP")
+#pragma push_macro("WAND")
 #undef PANEL
 #undef PORT
 #undef STRIP
+#undef WAND
 #include <math.h>
 #ifdef __EMSCRIPTEN__
 #include <stdint.h>
@@ -53,7 +59,13 @@
 #endif
 #include <ESP_I2S.h>
 #include <Wire.h>
+#ifdef BP_WAND
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
 #endif
+#endif
+#pragma pop_macro("WAND")
 #pragma pop_macro("STRIP")
 #pragma pop_macro("PORT")
 #pragma pop_macro("PANEL")
@@ -150,7 +162,8 @@ static inline int bp_index(int x, int y) {
 // 學員程式寫在 #include 前面，#define 會蓋掉函式庫的設定。這幾個是保護燈板、電腦 USB 孔與 PD 誘騙器的上限，
 // 一律擋下（兩端都擋，按 ▶ 就看得到）。開發者要測全亮時，直接改下面「燈條實際亮度」「電流估算」的數字。
 #if defined(BP_USB_MAX_BRI) || defined(BP_PD_MAX_BRI) || defined(BP_USB_MAX_MA) || defined(BP_PD_MAX_MA) || defined(BP_PD_DELAY_MS) || \
-    defined(BP_MA_PER_COLOR) || defined(BP_MA_BASE) || defined(BP_STRIP_MA_PER_COLOR) || defined(BP_STRIP_MA_IDLE)
+    defined(BP_MA_PER_COLOR) || defined(BP_MA_BASE) || defined(BP_STRIP_MA_PER_COLOR) || defined(BP_STRIP_MA_IDLE) || \
+    defined(BP_WAND_MA)
 #error "電源上限（亮度與電流）是保護燈板和電腦的設定，程式裡不能改：請刪掉 #define BP_… 那一行"
 #endif
 
@@ -648,6 +661,7 @@ static BPButton button1 = {0}, button2 = {1}, button3 = {2}, button4 = {3};
 //   buzzer.tone(頻率)       一直響，直到 buzzer.off() 或下一次 tone()／beep()
 //   buzzer.beep(頻率, 秒)   響這麼久就自己停，不會卡住程式（動畫照常跑）；頻率給 0＝休息這麼久（譜裡的休止符）
 //   buzzer.off()            停
+//   buzzer.volume(0–1)      音量（音高不變；沒設定是 BP_BUZZ_VOLUME，不是最大聲）
 //   buzzer.playing()        現在是不是還在響（或還在休息）：響完才接下一個音，用它判斷
 //   buzzer.ready()          板子上有沒有蜂鳴器（第一、二版的板子沒有；預覽一律當成有，由工具頁用喇叭發聲）
 // 跟動畫一樣不能用迴圈等它響完（while (buzzer.playing()) 預覽會停住）：計時每格畫面才更新一次。
@@ -671,6 +685,23 @@ static bool     bp_buzz_ok = false;       // 有沒有蜂鳴器：板子在 begi
 static bool     bp_buzz_long = false;     // beep() 給過超過 BP_BEEP_WARN_S 的秒數（預覽的提醒用，見 wrapper.cpp）
 static inline uint32_t bp_clock_ms();     // 現在的時間（毫秒）：兩端各自提供（不算進「一格裡讀太多次時間」）
 static inline void bp_buzz_out(float hz); // 兩端各自提供：板子真的出聲，預覽只記下來給工具頁
+static inline void bp_buzz_vol_out();     // 兩端各自提供：正在響的時候音量變了（板子只換佔空比，不重設頻率）
+
+// 音量（2026-12-01）：buzzer.volume(0–1)。蜂鳴器吃的是方波，音量改的是「一個週期裡高電位佔多久」（佔空比），不用改電路：
+// 一半（512/1024）最大聲，越窄越小聲，音高不變、音色會尖一點。佔空比＝一半 × 音量的三次方——耳朵聽大小聲是照比例的，
+// 三次方讓 0–1 聽起來比較平均（照方波的基頻算：0.5 約比最大聲小 14 dB、0.3 約小 27 dB；實際聽感還要看這顆蜂鳴器的共振）。
+// 預設不是最大聲：教室裡十幾塊一起響、在家測試都太吵（巴特 2026-11-30）。
+#define BP_BUZZ_VOLUME 0.5f               // 預設音量（0–1）。實機聽（巴特 2026-12-03）：0.2 以下幾乎聽不到；細節見 README「蜂鳴器」
+static float bp_buzz_vol = BP_BUZZ_VOLUME;
+// 音量 → 10 位元的佔空比（0–512）。不是 0 的音量至少給 1 格：只有 volume(0) 才完全沒聲音
+inline uint32_t bp_buzz_duty_of(float v) {
+  if (!(v > 0.0f)) return 0;
+  if (v >= 1.0f) return 512;
+  const uint32_t d = (uint32_t)(512.0f * v * v * v + 0.5f);
+  return d < 1 ? 1 : d;
+}
+// 這個音量的方波基頻有多大（最大聲＝1）：預覽用它算喇叭要多大聲（wrapper.cpp 的 bp_buzzer_level）
+inline float bp_buzz_amp_of(float v) { return sinf(3.14159265f * (float)bp_buzz_duty_of(v) / 1024.0f); }
 
 // sec 小於 0＝不計時（tone()、off()）
 inline void bp_buzz_set(float hz, float sec) {
@@ -714,6 +745,15 @@ struct BPBuzzer {
     bp_buzz_set(hz, sec > 0.0f ? sec : 0.0f);
   }
   void off() const { bp_buzz_set(0.0f, -1.0f); }                                   // 停（beep() 還沒響完的也停）
+  // 音量 0–1（沒設定過是 BP_BUZZ_VOLUME）：之後響的、正在響的都照這個音量，音高不變；0＝沒聲音（playing() 照舊）。
+  // 超出範圍的壓回 0–1，不是數字的不理
+  void volume(float v) const {
+    if (v != v) return;
+    v = bp_clampf(v, 0.0f, 1.0f);
+    if (v == bp_buzz_vol) return;
+    bp_buzz_vol = v;
+    if (bp_buzz_hz > 0.0f) bp_buzz_vol_out();
+  }
   bool playing() const { BP_SENSE_READ(); return bp_buzz_hz > 0.0f || bp_buzz_timed; }   // 還在響（或休息中）
   bool ready() const { return bp_buzz_ok; }                                         // 板子上有沒有蜂鳴器
 };
@@ -811,6 +851,103 @@ static BPBuzzer buzzer;
 #define NOTE_D8  4699
 #define NOTE_DS8 4978
 
+// ── 魔杖（#define WAND "…"）：另一片板子用 ESP-NOW 喊一聲，這片就知道「魔杖揮了一下」────────────
+// 2026-11-30 為聖誕花圈課加的。魔杖是一片 ESP32-C3（147 的 D:\CSH\CODE\magic-wand），揮一下從深度睡眠醒來，
+// 在頻道 1 廣播三次同樣的封包再回去睡；封包 12 位元組：'BWND'、版本、第幾次重送、開機到送出幾毫秒、被揮醒過幾次。
+// 燈板這邊只收不送，所以「配對」只要燈板知道魔杖的編號（MAC），魔杖不用知道燈板的：
+//   #define WAND ""                      任何一支魔杖都算（自己在家測試）
+//   #define WAND "A1:B2:C3:D4:E5:F6"     只認這一支；幾支用逗號隔開（教室裡每個人只認自己的）
+// 魔杖的編號哪裡來：魔杖揮的時候板子會在序列埠印出它的編號（不在名單上的也印），工具頁開除錯模式就能複製。
+// 寫了 WAND 才打開無線：無線一開整台多吃電（見「電流估算」的 BP_WAND_MA）、韌體多約 550 KB（432 → 984 KB），沒用到的程式不受影響。
+// 「這個封包算不算一揮」兩端共用（bp_wand_accept），預覽沒有無線，測試經 bp_wand_feed（wrapper.cpp）餵假的封包核對。
+#ifdef BP_WAND
+#define BP_WAND_CHANNEL 1                  // 魔杖和燈板要在同一個頻道（魔杖那邊也是 1）
+#define BP_WAND_MAGIC   0x444E5742u        // 封包開頭，記憶體裡是 B W N D
+#define BP_WAND_LIST    8                  // 名單最多幾支
+static const char bp_wand_txt[] = "" WAND; // 前面加 ""：只寫 #define WAND（沒有引號裡的東西）也編得過，當成任何魔杖都算
+static uint8_t bp_wand_list[BP_WAND_LIST][6];
+static int  bp_wand_n = -1;                // 名單有幾支；-1＝還沒讀
+static bool bp_wand_bad = false;           // 名單裡有看不懂的東西
+static bool bp_wand_ok = false;            // 無線有沒有開成功（預覽一律 true）
+
+inline int bp_wand_hex(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+// 把 WAND 的字拆成一支一支的編號：12 個十六進位的字，中間的冒號、減號可有可無；逗號、分號、空白隔開幾支
+inline void bp_wand_parse() {
+  bp_wand_n = 0; bp_wand_bad = false;
+  const char* q = bp_wand_txt;
+  for (;;) {
+    while (*q == ' ' || *q == ',' || *q == ';' || *q == '\t') q++;
+    if (!*q) break;
+    uint8_t mac[6] = {0, 0, 0, 0, 0, 0};
+    int nib = 0; bool ok = true;
+    for (; *q && *q != ' ' && *q != ',' && *q != ';' && *q != '\t'; q++) {
+      if (*q == ':' || *q == '-') continue;
+      const int v = bp_wand_hex(*q);
+      if (v < 0 || nib >= 12) { ok = false; continue; }
+      mac[nib / 2] = (uint8_t)((nib & 1) ? (mac[nib / 2] | v) : (v << 4));
+      nib++;
+    }
+    if (!ok || nib != 12 || bp_wand_n >= BP_WAND_LIST) { bp_wand_bad = true; continue; }
+    for (int i = 0; i < 6; i++) bp_wand_list[bp_wand_n][i] = mac[i];
+    bp_wand_n++;
+  }
+}
+inline bool bp_wand_same(const uint8_t* a, const uint8_t* b) {
+  for (int i = 0; i < 6; i++) if (a[i] != b[i]) return false;
+  return true;
+}
+
+// 同一揮的三個封包只算一次：記住最近幾支魔杖各自上一揮的「第幾次被揮醒」和時間。
+// 同一支、同一個次數、2 秒內＝重送；超過 2 秒又是同一個次數＝換過電池從頭算，算新的一揮
+struct BPWandSeen { uint8_t mac[6]; uint32_t wake; uint32_t ms; bool used; };
+static BPWandSeen bp_wand_seen[4];
+static volatile uint32_t bp_wand_count = 0;    // 到現在算了幾揮（板子上由無線那邊的工作加，主程式每格讀）
+static uint32_t bp_wand_taken = 0;             // 主程式已經看過幾揮
+static bool bp_wand_now = false;               // 這一格有沒有新的一揮
+
+// 回傳 0＝不是魔杖的封包、1＝新的一揮、2＝同一揮的重送、3＝是魔杖但不在名單上。nowMs＝現在的毫秒數
+inline int bp_wand_accept(const uint8_t* mac, const uint8_t* data, int len, uint32_t nowMs) {
+  if (bp_wand_n < 0) bp_wand_parse();
+  if (len < 12) return 0;
+  const uint32_t magic = (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
+  if (magic != BP_WAND_MAGIC) return 0;
+  const uint32_t wake = (uint32_t)data[8] | ((uint32_t)data[9] << 8) | ((uint32_t)data[10] << 16) | ((uint32_t)data[11] << 24);
+  bool listed = bp_wand_n == 0 && !bp_wand_bad;          // 名單空的＝任何魔杖都算；名單寫壞了就誰都不算
+  for (int i = 0; i < bp_wand_n; i++) if (bp_wand_same(mac, bp_wand_list[i])) listed = true;
+  if (!listed) return 3;
+  int slot = -1, spare = 0;
+  for (int i = 0; i < 4; i++) {
+    if (bp_wand_seen[i].used && bp_wand_same(mac, bp_wand_seen[i].mac)) slot = i;
+    if (!bp_wand_seen[i].used) spare = i;
+    else if (bp_wand_seen[spare].used && (uint32_t)(nowMs - bp_wand_seen[i].ms) > (uint32_t)(nowMs - bp_wand_seen[spare].ms)) spare = i;   // 沒有空位就蓋掉最久以前的
+  }
+  if (slot >= 0 && bp_wand_seen[slot].wake == wake && (uint32_t)(nowMs - bp_wand_seen[slot].ms) < 2000u) return 2;
+  if (slot < 0) slot = spare;
+  for (int i = 0; i < 6; i++) bp_wand_seen[slot].mac[i] = mac[i];
+  bp_wand_seen[slot].wake = wake; bp_wand_seen[slot].ms = nowMs; bp_wand_seen[slot].used = true;
+  bp_wand_count = bp_wand_count + 1;
+  return 1;
+}
+// 每格畫面一次（板子在 show() 之後、預覽在每格 loop() 之前）：這一格有沒有新的一揮。一格裡揮好幾次也只算一次
+inline void bp_wand_poll() {
+  const uint32_t c = bp_wand_count;
+  bp_wand_now = c != bp_wand_taken;
+  bp_wand_taken = c;
+}
+
+// 學員用的 API
+struct BPWand {
+  bool waved() const { BP_SENSE_READ(); return bp_wand_now; }   // 這一格魔杖是不是剛揮了一下（揮一次只有一格是 true）
+  bool ready() const { return bp_wand_ok; }                     // 無線有沒有開成功（預覽一律 true）
+};
+static BPWand wand;
+#endif
+
 // 亮度 0–1：板子上再乘上當下電源的亮度上限（接電腦 20、PD 160，見板子版的「電源與限流」），調到 1 也安全。
 // 沒呼叫就是 BP_BRIGHTNESS_PCT（60%，跟以前固定的亮度一樣）。預覽把這個預設值當成原本的亮度，調低才變暗。
 #ifndef BP_BRIGHTNESS_PCT
@@ -863,7 +1000,15 @@ inline int bp_led_bri(float k, bool pd) {
 #undef BP_STRIP_MA_IDLE
 #define BP_STRIP_MA_PER_COLOR 13.5f     // 燈條每顆每色全亮的電流（mA）
 #define BP_STRIP_MA_IDLE      1.0f      // 燈條每顆全滅時的待機電流（mA）
-#define BP_MA_BASE_ALL  (BP_MA_BASE + BP_STRIP_N * BP_STRIP_MA_IDLE)   // 全滅時整台的電流，含燈條待機（沒有燈條就是 BP_MA_BASE）
+// 魔杖（#define WAND）要一直開著無線接收，整台多吃的電流也算進底數。
+// ⚠️ 70 mA 還沒有實測（2026-11-30）：ESP32-S3 接收時整顆約 95 mA、平常約 40 mA，差距抓高一點。實機用電流表量有寫 WAND、沒寫 WAND 全滅時各多少再改
+#undef BP_WAND_MA
+#ifdef BP_WAND
+#define BP_WAND_MA 70.0f
+#else
+#define BP_WAND_MA 0.0f
+#endif
+#define BP_MA_BASE_ALL  (BP_MA_BASE + BP_STRIP_N * BP_STRIP_MA_IDLE + BP_WAND_MA)   // 全滅時整台的電流，含燈條待機、無線（都沒有就是 BP_MA_BASE）
 inline float bp_est_ma(float sum, int bri) { return sum / 255.0f * BP_MA_PER_COLOR * bri / 255.0f + BP_MA_BASE_ALL; }
 // 燈條亮的部分：sum＝燈條所有燈的 r＋g＋b，bri＝燈條亮度（0–255）
 inline float bp_strip_ma(float sum, int bri) { return sum / 255.0f * BP_STRIP_MA_PER_COLOR * bri / 255.0f; }
@@ -1088,6 +1233,10 @@ static BPSerial Serial;
 static float bp_in[BP_FFT_N];
 
 inline void bp_audio_poll() {}          // 取樣由 JS 主動推入
+#ifdef BP_WAND
+// 預覽沒有無線：工具頁的「揮魔杖」按鈕經 bp_wand_wave（wrapper 匯出）直接算一揮，不看名單
+inline void bp_wand_press() { bp_wand_count = bp_wand_count + 1; }
+#endif
 #ifdef STRIP
 inline void bp_begin()      { clear(); strip.clear(); }
 #else
@@ -1113,6 +1262,7 @@ inline void bp_inputs_poll() {
 // 時間跟動畫用同一個（網頁傳進來的 bp_now_s）
 static inline uint32_t bp_clock_ms() { return (uint32_t)(bp_now_s * 1000.0f + 0.5f); }
 static inline void bp_buzz_out(float) {}
+static inline void bp_buzz_vol_out() {}   // 音量：工具頁每格經 bp_buzzer_level 讀走
 
 // ── 學員用：begin()／show() ─────────────────────────────────────────
 // 預覽沒有硬體：begin() 只清畫面；show() 不用送也不用等（網頁每 1/60 秒呼叫一次 loop()，JS 直接讀 bp_fb）。
@@ -1502,9 +1652,14 @@ static inline uint32_t bp_clock_ms() { return millis(); }
 static inline void bp_buzz_out(float hz) {
   const uint32_t f = (uint32_t)(hz + 0.5f);
   if (f == 0) { ledcWriteTone(BP_BUZZER_PIN, 0); return; }      // 還沒接上 LEDC 時這行什麼都不做
-  // 腳位還沒接上 LEDC（第一次響，或程式另外用過 noTone() 把它放開了）：ledcWriteTone 回 0，接上再設一次
-  if (ledcWriteTone(BP_BUZZER_PIN, f) == 0 && ledcAttach(BP_BUZZER_PIN, f, 10)) ledcWriteTone(BP_BUZZER_PIN, f);
+  // 換頻率用 ledcChangeFrequency（不動佔空比）、再設成音量對應的佔空比。不用 ledcWriteTone：它每次都把佔空比設回一半（最大聲），
+  // 小音量時每個音的開頭會先爆一下。
+  // 腳位還沒接上 LEDC（第一次響，或程式另外用過 noTone() 把它放開了）：ledcChangeFrequency 回 0，接上（剛接上佔空比是 0）再設
+  if (ledcChangeFrequency(BP_BUZZER_PIN, f, 10) == 0 && !ledcAttach(BP_BUZZER_PIN, f, 10)) return;
+  ledcWrite(BP_BUZZER_PIN, bp_buzz_duty_of(bp_buzz_vol));
 }
+// 正在響的時候音量變了：只換佔空比（重設頻率會讓波形斷一下，每一格都調音量的淡入淡出會聽到雜音）
+static inline void bp_buzz_vol_out() { ledcWrite(BP_BUZZER_PIN, bp_buzz_duty_of(bp_buzz_vol)); }
 inline void bp_buzzer_begin() {
   pinMode(BP_BUZZER_PIN, INPUT_PULLUP);
   delayMicroseconds(300);
@@ -1513,6 +1668,49 @@ inline void bp_buzzer_begin() {
   // 程式在 begin() 之前就叫它響了（開機音）：上面的 pinMode 會把腳位從 LEDC 拆下來，這裡照原本的頻率接回去
   if (bp_buzz_hz > 0.0f) bp_buzz_out(bp_buzz_hz);
 }
+
+#ifdef BP_WAND
+// ── 魔杖：無線接收（板子）─────────────────────────────────────────────
+// 收到封包的函式在無線那邊的工作裡跑：只做判斷和記數，要印的東西記下來，主程式每格印（bp_wand_report）
+static volatile uint8_t bp_wand_evt = 0;       // 還沒印的事件：0＝沒有、1＝新的一揮、3＝不在名單上的魔杖揮了
+static uint8_t bp_wand_evt_mac[6];
+static int     bp_wand_evt_rssi = 0;
+static void bp_wand_recv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+  const int r = bp_wand_accept(info->src_addr, data, len, (uint32_t)millis());
+  if (r != 1 && r != 3) return;
+  for (int i = 0; i < 6; i++) bp_wand_evt_mac[i] = info->src_addr[i];
+  bp_wand_evt_rssi = info->rx_ctrl ? info->rx_ctrl->rssi : 0;
+  bp_wand_evt = (uint8_t)r;
+}
+inline void bp_wand_begin() {
+  bp_wand_parse();
+  WiFi.mode(WIFI_STA);                          // 不連任何基地台，只是把無線打開
+  esp_wifi_set_ps(WIFI_PS_NONE);                // 一直開著接收：魔杖只喊三聲，睡著就聽不到
+  esp_wifi_set_channel(BP_WAND_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  bp_wand_ok = esp_now_init() == ESP_OK && esp_now_register_recv_cb(bp_wand_recv) == ESP_OK;
+  if (!Serial) return;
+  if (!bp_wand_ok) { Serial.println("[wand] ✗ 無線沒有開成功，收不到魔杖"); return; }
+  if (bp_wand_bad) Serial.println("[wand] ✗ 程式開頭的 WAND 有看不懂的編號：一支魔杖是 12 個字，像 A1:B2:C3:D4:E5:F6，幾支用逗號隔開");
+  if (bp_wand_n == 0 && !bp_wand_bad) Serial.println("[wand] 等魔杖：任何一支魔杖揮了都算。揮一下會印出它的編號，貼到程式開頭的 WAND 就只認它");
+  else Serial.printf("[wand] 等魔杖：只認名單上的 %d 支\n", bp_wand_n);
+}
+// 每格畫面：有魔杖揮了就印一行（它的編號和訊號強度）；不在名單上的同一支 2 秒內只印一次
+inline void bp_wand_report() {
+  const uint8_t e = bp_wand_evt;
+  if (!e) return;
+  bp_wand_evt = 0;
+  if (!Serial) return;
+  static uint8_t lastMac[6];
+  static uint32_t lastMs = 0;
+  const uint32_t now = (uint32_t)millis();
+  if (e == 3 && bp_wand_same(lastMac, bp_wand_evt_mac) && now - lastMs < 2000u) return;
+  for (int i = 0; i < 6; i++) lastMac[i] = bp_wand_evt_mac[i];
+  lastMs = now;
+  const uint8_t* a = bp_wand_evt_mac;
+  Serial.printf("[wand] 魔杖 %02X:%02X:%02X:%02X:%02X:%02X 揮了一下（訊號 %d）%s\n", a[0], a[1], a[2], a[3], a[4], a[5], bp_wand_evt_rssi,
+                e == 3 ? "：不在 WAND 的名單上，沒有反應。要認它就把這串編號貼進程式開頭的 WAND" : "");
+}
+#endif
 
 inline void bp_begin() {
   bp_strip.begin();
@@ -1535,6 +1733,9 @@ inline void bp_begin() {
   bp_knob_begin();         // 沒裝旋鈕也能正常開機，knob.value() 固定 0.5
   bp_buttons_begin();
   bp_buzzer_begin();       // 看板子上有沒有蜂鳴器（buzzer.ready()）；沒有也照常開機
+#ifdef BP_WAND
+  bp_wand_begin();         // 魔杖：打開無線接收（程式有寫 #define WAND 才有）
+#endif
 }
 
 // ── 學員用：begin()／show()／seconds() ─────────────────────────────────
@@ -1548,6 +1749,10 @@ inline void bp_sense() {
   bp_knob_poll();       // 旋鈕：knob.value()
   bp_buttons_poll();    // 按鈕：button1–button4 的 pressed()、clicked()
   bp_buzzer_poll();     // 蜂鳴器：beep() 的時間到了就停
+#ifdef BP_WAND
+  bp_wand_poll();       // 魔杖：這一格有沒有新的一揮（wand.waved()）
+  bp_wand_report();     // ……有的話在序列埠印出魔杖的編號
+#endif
 }
 
 inline float seconds() { return millis() / 1000.0f; }

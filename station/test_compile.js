@@ -99,13 +99,16 @@ const say = (ok, msg) => { if (!ok) bad++; console.log((ok ? "  ok   " : "  FAIL
   say(a.j.superseded === true && a.ms < 15000 && a.ms < c.ms,
       `背景預編：正在編的被更新的停掉，很快就回（${a.ms} ms；最後那個 ${c.ms} ms 編完）` + (a.j.superseded ? "" : "：得到 " + JSON.stringify(a.j).slice(0, 80)));
   say(b.j.superseded === true, "排隊中（或剛開始）的也作廢" + (b.j.superseded ? "" : "：得到 " + JSON.stringify(b.j).slice(0, 80)));
-  // 韌體固定放在 station/tmp/<連接埠>/fw/sketch 編：arduino-cli 一直用同一個建置資料夾（沿用上次的結果），不會每編一次就多一份
+  // 韌體固定放在 station/tmp/<連接埠>/fw/sketch 編：arduino-cli 一直用同一個建置資料夾（沿用上次的結果），不會每編一次就多一份。
+  // 有無線的程式（魔杖 #define WAND）另外固定在 fw-radio/sketch（2026-11-30）：這台編過魔杖的程式就會多這一份，最多兩份
   const port = new URL(STATION).port || "80";
   const mine = path.join(__dirname, "tmp", port).toLowerCase();
   const ownBuilds = caches.flatMap((d) => { try { return fs.readdirSync(d).map((n) => path.join(d, n)); } catch (_) { return []; } })
     .filter((d) => { try { return JSON.parse(fs.readFileSync(path.join(d, "build.options.json"), "utf8")).sketchLocation.toLowerCase().startsWith(mine); } catch (_) { return false; } });
-  say(ownBuilds.length === 1 && !!findBuildDir(caches, path.join(__dirname, "tmp", port, "fw", "sketch")),
-      `這個編譯站在 arduino-cli 的快取只有一份建置資料夾（${ownBuilds.length} 份），就是 fw/sketch 的`);
+  const plainDir = findBuildDir(caches, path.join(__dirname, "tmp", port, "fw", "sketch"));
+  const radioDir = findBuildDir(caches, path.join(__dirname, "tmp", port, "fw-radio", "sketch"));
+  say(!!plainDir && ownBuilds.length === 1 + (radioDir ? 1 : 0),
+      `這個編譯站在 arduino-cli 的快取只有固定的建置資料夾（${ownBuilds.length} 份）：fw/sketch` + (radioDir ? "，和有無線的程式用的 fw-radio/sketch" : ""));
   say(countBuilds() <= buildsBefore + 1, `arduino-cli 的快取沒有每編一次就多一份（${buildsBefore} → ${countBuilds()}）`);
   // 預覽也一樣：工具頁按執行（連點範例）送的帶 bg=1，排隊中的被更新的作廢；正在編的很快，照常編完
   const pa = stamp(post("preview?bg=1", prog(OKBODY)));

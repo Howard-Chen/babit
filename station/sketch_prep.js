@@ -318,6 +318,17 @@ function checkSketch(code) {
   if (port > inc) return "#define PORT 要寫在 #include \"BatoPixel.h\" 的前面。";
   const stripAt = pos(/^[ \t]*#[ \t]*define[ \t]+STRIP\b/m);     // 燈條：#define STRIP 幾顆（另一個接口接一條燈條）
   if (stripAt > inc) return "#define STRIP 要寫在 #include \"BatoPixel.h\" 的前面。";
+  // 魔杖：#define WAND "魔杖的編號"（打開無線接收；"" ＝任何一支魔杖都算，幾支用逗號隔開）。看原文那一行：字串在 s 裡被遮掉了
+  const src = normalize(code);
+  const wandAt = pos(/^[ \t]*#[ \t]*define[ \t]+WAND\b/m);
+  if (wandAt > inc) return "#define WAND 要寫在 #include \"BatoPixel.h\" 的前面。";
+  if (wandAt >= 0) {
+    const lineNo = s.slice(0, wandAt).split("\n").length;
+    const raw = (src.split("\n")[lineNo - 1] || "").replace(/^[ \t]*#[ \t]*define[ \t]+WAND\b/, "").replace(/\/\/.*$/, "").trim();
+    const MAC = "[0-9A-Fa-f]{2}(?:[:-]?[0-9A-Fa-f]{2}){5}";
+    if (raw !== "" && !new RegExp('^"\\s*(?:' + MAC + '(?:\\s*[,;]\\s*' + MAC + ')*)?\\s*"$').test(raw))
+      return `第 ${lineNo} 行的 WAND 寫錯了：引號裡放魔杖的編號，一支是 12 個字，像 #define WAND "A1:B2:C3:D4:E5:F6"；幾支魔杖用逗號隔開；任何一支魔杖都可以就寫 #define WAND ""。魔杖的編號：開除錯模式、揮一下魔杖，文字視窗會印出來。`;
+  }
 
   // 以下是「預覽看起來正常、板子上出事（或繞過燈板保護）」的寫法；字串與註解裡的不算
   const m = maskComments(normalize(code));
@@ -360,6 +371,9 @@ function checkSketch(code) {
   const consts = {};                                   // 腳位常數：#define LED_PIN 2、const int LED_PIN = 2;
   for (const c of m.matchAll(/^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+(\d+)[ \t]*$/gm)) consts[c[1]] = Number(c[2]);
   for (const c of m.matchAll(/\b(?:const|constexpr)\s+(?:unsigned\s+)?(?:int|uint8_t|uint16_t|int16_t|byte|long|short)\s+(\w+)\s*=\s*(\d+)\s*;/g)) consts[c[1]] = Number(c[2]);
+  // 寫了 #define WAND：wand 是函式庫準備好的魔杖，自己再宣告一個同名的全域變數會撞名
+  if (wandAt >= 0 && (x = /^[ \t]*(?:(?:static|const|volatile|unsigned|signed)[ \t]+)*(?:int|bool|float|double|long|short|char|byte|auto|uint8_t|uint16_t|uint32_t|int8_t|int16_t|int32_t)[ \t*&]+wand\b/m.exec(m)))
+    return `第 ${lineAt(x.index)} 行宣告了叫 wand 的變數：程式開頭寫了 #define WAND，wand 就是函式庫已經準備好的魔杖，直接寫 if (wand.waved()) 就知道魔杖有沒有揮。請把自己的變數換一個名字（例如 waves）。`;
   // 寫了 #define STRIP：另一個接口的燈條也由函式庫控制（strip.dot() 那一組，含限流）。燈條用 A、B 裡燈板沒用的那一個（燈板在 C 時是 A）
   const stripPort = stripAt < 0 ? null : (mainPort === "A" ? "B" : "A");
   if (stripPort && (x = /\bAdafruit_NeoPixel\b[\s*&]*\bstrip\b/.exec(m)))
@@ -379,4 +393,10 @@ function checkSketch(code) {
   return null;
 }
 
-module.exports = { normalize, maskComments, sketchPrototypes, prepareSketch, panelOf, checkSketch };
+// 這份程式會不會把無線（Wi-Fi、ESP-NOW）編進韌體：目前只有魔杖（#define WAND）。編譯站用它把有無線、沒無線的程式
+// 分到不同的建置資料夾（server.js 的 fwPlace）：同一個資料夾輪流編兩種，arduino-cli 每次都把無線的函式庫整個重編
+function radioOf(code) {
+  return /^[ \t]*#[ \t]*define[ \t]+WAND\b/m.test(maskComments(normalize(code), true));
+}
+
+module.exports = { normalize, maskComments, sketchPrototypes, prepareSketch, panelOf, checkSketch, radioOf };

@@ -26,6 +26,13 @@ const alive = () => new Promise((resolve) => {
 });
 
 (async () => {
+  // 連接埠已經有編譯站在用：不能照跑。頁面會連到那個站（測試用的範例存進它的資料夾、送出去的編譯會擠掉它正在編的），
+  // 收尾還會刪掉它的暫存資料夾（2026-11-30 這樣弄壞過別的對話正在編的韌體）
+  if (await alive()) {
+    console.log(`連接埠 ${PORT} 已經有編譯站在用：這支測試要自己開一個站，換一個沒人用的連接埠再跑，例如 BATOPIXEL_UI_CLOUD_PORT=8945 node station/test_ui_cloud.js`);
+    process.exitCode = 2;
+    return;
+  }
   const before = listing();
   const station = spawn(process.execPath, [path.join(__dirname, "server.js")], {
     env: Object.assign({}, process.env, { BATOPIXEL_PORT: String(PORT), BATOPIXEL_BIND: "127.0.0.1", BATOPIXEL_TARGET: "cloud", BATOPIXEL_ORIGINS: "",

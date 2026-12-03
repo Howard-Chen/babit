@@ -1,5 +1,5 @@
 ﻿# babit 安裝（Windows）：工具鏈從隨身碟的「babit安裝包」離線裝進 C:\babit，程式本身用 git 從 GitHub 下載（幾 MB）。
-# 學員按兩下安裝包裡的 Windows安裝.bat，或在 PowerShell 貼上這一行：
+# 學員按兩下隨身碟最上層的「Windows直接點我安裝，不需複製檔案.bat」（它把旁邊的「babit安裝包」資料夾交給 BABIT_PACK），或在 PowerShell 貼上這一行：
 #   powershell -ExecutionPolicy Bypass -Command "iex ((irm https://raw.githubusercontent.com/Howard-Chen/babit/main/install.ps1).TrimStart([char]0xFEFF))"
 # TrimStart 是拿掉檔頭的 BOM：這個檔案要存成 UTF-8 with BOM，PowerShell 5.1 直接執行時中文才不會變亂碼；
 #   但 irm 會把 BOM 留在字串開頭，交給 iex 時 BOM 黏著第一行的 #，變成找不到的指令、冒出一段紅字。

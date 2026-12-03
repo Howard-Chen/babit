@@ -201,6 +201,35 @@ check("燈條（#define STRIP）：寫的位置、跟自己開的 Adafruit_NeoPi
   assert.match(checkSketch(named), new RegExp("^第 " + lineOf(named) + " 行宣告了叫 strip 的變數：.*#define STRIP"), "撞名比接口先講");
 });
 
+check("radioOf：這份程式會不會把無線編進韌體（編譯站用來分開建置資料夾）", () => {
+  const { radioOf } = require("./sketch_prep.js");
+  assert.strictEqual(typeof radioOf, "function");
+  assert.strictEqual(radioOf(OK), false, "一般的程式：沒有無線");
+  assert.strictEqual(radioOf(HEAD.replace("#define PANEL 8\n", "#define PANEL 8\n#define WAND \"\"\n") + "void setup() {}\nvoid loop() {}\n"), true, "寫了 #define WAND：有無線");
+  assert.strictEqual(radioOf(HEAD.replace("#define PANEL 8\n", "#define PANEL 8\n  #  define   WAND \"A1:B2:C3:D4:E5:F6\"\n")), true, "前面有空白也認得");
+  assert.strictEqual(radioOf(HEAD + "// #define WAND \"\"\nvoid setup() {}\nvoid loop() {}\n"), false, "寫在註解裡的不算");
+  assert.strictEqual(radioOf(HEAD + "int WANDS = 3;\n#define WANDER 1\n"), false, "名字只是開頭一樣的不算");
+});
+
+check("魔杖（#define WAND \"…\"）：寫的位置、編號的格式、跟自己的變數撞名", () => {
+  const withWand = (v) => HEAD.replace("#define PANEL 8\n", "#define PANEL 8\n#define WAND " + v + "\n");
+  const body = "void setup() { begin(); }\nvoid loop() { if (wand.waved()) dot(0, 0, RED); show(); }\n";
+  for (const ok of ['""', '"A1:B2:C3:D4:E5:F6"', '"a1:b2:c3:d4:e5:f6"', '"A1-B2-C3-D4-E5-F6"', '"A1B2C3D4E5F6"', '"A1:B2:C3:D4:E5:F6, 11:22:33:44:55:66"', '"A1:B2:C3:D4:E5:F6"   // 我的魔杖'])
+    assert.strictEqual(checkSketch(withWand(ok) + body), null, "正常的寫法：" + ok);
+  assert.strictEqual(checkSketch(HEAD.replace("#define PANEL 8\n", "#define PANEL 8\n#define WAND\n") + body), null, "只寫 #define WAND：當成任何魔杖都算");
+  assert.match(checkSketch(OK + '#define WAND ""\n'), /^#define WAND 要寫在 #include "BatoPixel\.h" 的前面。$/);
+  for (const bad of ['"A1:B2:C3"', '"A1:B2:C3:D4:E5:GG"', '"我的魔杖"', 'A1:B2:C3:D4:E5:F6', '"A1:B2:C3:D4:E5:F6 11:22:33"', '1'])
+    assert.match(checkSketch(withWand(bad) + body), /^第 3 行的 WAND 寫錯了：.*A1:B2:C3:D4:E5:F6.*""/, "格式不對：" + bad);
+  // 寫了 WAND：wand 是函式庫準備好的魔杖，自己再宣告一個同名的全域變數會撞名（編譯器只會給英文的 redefinition）
+  const named = withWand('""') + "int wand = 0;\n" + body;
+  assert.match(checkSketch(named), /^第 5 行宣告了叫 wand 的變數：.*#define WAND.*wand\.waved\(\)/);
+  assert.match(checkSketch(withWand('""') + "static bool  wand;\n" + body), /叫 wand 的變數/);
+  assert.strictEqual(checkSketch(withWand('""') + "int wandCount = 0;\n" + body), null, "名字只是開頭一樣的不算");
+  assert.strictEqual(checkSketch(withWand('""') + "void setup() { begin(); }\nvoid loop() { bool w = wand.waved(); int wands = w; show(); }\n"), null, "函式裡面用 wand 不算宣告");
+  // 沒寫 WAND：wand 這個名字可以自己用
+  assert.strictEqual(checkSketch(HEAD + "int wand = 3;\nvoid setup() { begin(); }\nvoid loop() { dot(wand, 0, RED); show(); }\n"), null);
+});
+
 check("蜂鳴器用 Arduino 的 tone()／noTone()：擋下並說明改用 buzzer（板子上那是另一套，跟預覽不一樣）", () => {
   const body = (line) => HEAD + "void setup() {\n  begin();\n}\nvoid loop() {\n  " + line + "\n  show();\n}\n";
   const t = checkSketch(body("tone(8, 440, 200);"));

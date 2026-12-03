@@ -2,8 +2,9 @@
 # Mac 安裝程式與啟動器的情境測試，在 Windows 的 Git Bash 模擬（沒有 Mac 時用；Finder、Gatekeeper 等仍要借 Mac 實測）。
 # 安裝包是假的（小小的假壓縮檔，git 轉給開發機的 git），放在名稱有空格的資料夾（像隨身碟的「NO NAME」）：
 #   i5 隨身碟名稱有空格　c1 下載程式失敗後重跑　c2 git、emsdk 解壓到一半後重跑
-#   i6 M 系列 Mac 沒裝 Rosetta　i7 桌面上的 babit.command 是 symlink
+#   i6 M 系列 Mac 沒裝 Rosetta（自己裝、要密碼、裝不起來、從管線讀進來）　i7 桌面上的 babit.command 是 symlink
 #   u4 壓縮檔複製到電腦就說「可以拔下來」、之後的程式不在隨身碟上跑　u5 Mac安裝.command 拔掉隨身碟後不再讀自己
+#   u6 安裝程式只下載到一半
 # 用法：bash tests/install_mac.sh（BABIT_TEST_DIR 改暫存位置）。用連接埠 8936。
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,6 +13,8 @@ mkdir -p "$WORK"
 WORK="$(cd "$WORK" && pwd)"   # C:/… 寫法的冒號會把 PATH 拆開（下面的替身指令放在 PATH 裡）
 BRANCH="$(git -C "$HERE" rev-parse --abbrev-ref HEAD)"
 REALPACK="${BABIT_PACK:-$HOME/Desktop/babit安裝包}"
+[ -f "$REALPACK/emsdk-6.0.8.zip" ] || REALPACK="$HOME/Desktop/Babit巴比特/Babit隨身碟/babit安裝包"   # 147 上放在這裡（上一層就是隨身碟最上層的樣子）
+[ -f "$REALPACK/emsdk-6.0.8.zip" ] || { echo "找不到真的安裝包（要用裡面的 emsdk-6.0.8.zip）：用 BABIT_PACK 指到「babit安裝包」資料夾"; exit 2; }
 SYSGIT="$(command -v git)"
 bad=0
 check() { if [ "$1" = 0 ]; then echo "  ok   $2"; else echo "  FAIL $2"; bad=$((bad + 1)); fi; }
@@ -71,13 +74,44 @@ out="$(BABIT_PACK="$PACK" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install)"; echo
 [ -f "$D/station/server.js" ] && [ -f "$D/tools/emsdk/.emscripten" ] && echo "$out" | grep -q "網頁預覽編譯器測試失敗"
 check $? "C2 重跑：解壓到一半的 git、emsdk 重新解開，程式下載回來"
 
-# I6：M 系列 Mac 沒裝 Rosetta（uname 說 arm64、arch -x86_64 失敗）：一開始就說明怎麼裝
+# I6：M 系列 Mac 沒裝 Rosetta（uname 說 arm64、arch -x86_64 失敗）：安裝程式自己裝（softwareupdate），裝好接著往下裝。
+#     替身：arch 看記號檔判斷有沒有 Rosetta；softwareupdate 記下參數、把標準輸入讀光（它沒帶同意授權的參數時會這樣等人打字）、
+#     裝得起來就放記號（SU_NEEDS_ROOT=1 時要經過 sudo 才裝得起來）；sudo 記下參數，SUDO_OK=1 才照跑後面的指令
 SHIM="$WORK/shim"; mkdir -p "$SHIM"
-printf '#!/bin/bash\necho arm64\n' > "$SHIM/uname"; printf '#!/bin/bash\nexit 1\n' > "$SHIM/arch"; chmod +x "$SHIM/uname" "$SHIM/arch"
+printf '#!/bin/bash\necho arm64\n' > "$SHIM/uname"
+printf '#!/bin/bash\n[ -f "${ROSETTA_MARK:-/no/such/file}" ]\n' > "$SHIM/arch"
+printf '#!/bin/bash\necho "$*" >> "$SU_LOG"\ncat > /dev/null\n[ "${SU_NEEDS_ROOT:-}" = 1 ] && [ "${AS_ROOT:-}" != 1 ] && exit 1\n: > "$ROSETTA_MARK"\n' > "$SHIM/softwareupdate"
+printf '#!/bin/bash\necho "sudo $*" >> "$SU_LOG"\n[ "${SUDO_OK:-}" = 1 ] || exit 1\nAS_ROOT=1 exec "$@"\n' > "$SHIM/sudo"
+chmod +x "$SHIM/uname" "$SHIM/arch" "$SHIM/softwareupdate" "$SHIM/sudo"
 P6="$WORK/pack6/babit安裝包"; mkpack "$P6" mac-arm64
-out="$(PATH="$SHIM:$PATH" BABIT_PACK="$P6" BABIT_DEST="$WORK/i6" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/i6.log"
-echo "$out" | grep -q "Rosetta" && [ ! -d "$WORK/i6/tools" ]
-check $? "I6 M 系列 Mac 沒裝 Rosetta：一開始就停下並說明怎麼裝"
+# 學員在終端機貼「curl … | bash」：安裝程式是從管線讀進來的
+run_install_piped() { cat "$HERE/install.sh" | PATH="$SHIM:$TSHIM:$PATH" BABIT_NEED_GB=1 BABIT_NO_SHORTCUT=1 BABIT_BRANCH="$BRANCH" bash 2>&1; }
+
+D="$WORK/i6"; fake_arduino_done "$D"
+out="$(ROSETTA_MARK="$WORK/i6.rosetta" SU_LOG="$WORK/i6.su" PATH="$SHIM:$PATH" BABIT_PACK="$P6" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/i6.log"
+grep -q -- "--install-rosetta --agree-to-license" "$WORK/i6.su" 2>/dev/null && ! grep -q "sudo" "$WORK/i6.su" \
+  && echo "$out" | grep -q "Rosetta" && echo "$out" | grep -q "網頁預覽編譯器測試失敗" && [ -f "$D/station/server.js" ]
+check $? "I6 M 系列 Mac 沒裝 Rosetta：安裝程式自己裝好（不用密碼），接著往下裝"
+
+D="$WORK/i6b"; fake_arduino_done "$D"
+out="$(ROSETTA_MARK="$WORK/i6b.rosetta" SU_LOG="$WORK/i6b.su" SU_NEEDS_ROOT=1 SUDO_OK=1 PATH="$SHIM:$PATH" BABIT_PACK="$P6" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/i6b.log"
+grep -q "sudo softwareupdate --install-rosetta --agree-to-license" "$WORK/i6b.su" 2>/dev/null \
+  && echo "$out" | grep -q "登入密碼" && echo "$out" | grep -q "網頁預覽編譯器測試失敗" && [ -f "$D/station/server.js" ]
+check $? "I6b 這台 Mac 裝 Rosetta 要管理者密碼：改用 sudo 裝、先說明要輸入登入密碼，裝好接著往下裝"
+
+out="$(ROSETTA_MARK="$WORK/i6c.rosetta" SU_LOG="$WORK/i6c.su" SU_NEEDS_ROOT=1 PATH="$SHIM:$PATH" BABIT_PACK="$P6" BABIT_DEST="$WORK/i6c" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/i6c.log"
+echo "$out" | grep -q "【安裝沒有完成】" && echo "$out" | grep -q "sudo softwareupdate --install-rosetta" && [ ! -d "$WORK/i6c/tools" ]
+check $? "I6c Rosetta 裝不起來：停下來，說明要貼哪一行指令"
+
+D="$WORK/i6d"; fake_arduino_done "$D"
+out="$(ROSETTA_MARK="$WORK/i6d.rosetta" SU_LOG="$WORK/i6d.su" BABIT_PACK="$P6" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install_piped)"; echo "$out" > "$WORK/i6d.log"
+echo "$out" | grep -q "網頁預覽編譯器測試失敗" && [ -f "$D/station/server.js" ]
+check $? "I6d 貼「curl … | bash」安裝：裝 Rosetta 的指令不會把還沒跑到的安裝程式當成輸入讀掉"
+
+# U6：安裝程式只下載到一半（網路斷掉）：什麼都不做，不能跑半支程式
+out="$(head -n 60 "$HERE/install.sh" | BABIT_PACK="$PACK" BABIT_DEST="$WORK/u6" BABIT_REPO="$HERE" BABIT_NEED_GB=1 BABIT_NO_SHORTCUT=1 bash 2>&1)"; echo "$out" > "$WORK/u6.log"
+! echo "$out" | grep -q "babit 安裝" && [ ! -d "$WORK/u6" ]
+check $? "U6 安裝程式只下載到一半：什麼都沒做"
 
 # I7：桌面上的 babit.command 是指到安裝資料夾的 symlink：要找得到程式資料夾、啟動編譯站
 R="$WORK/root7"; mkdir -p "$R/station" "$WORK/desk7"
