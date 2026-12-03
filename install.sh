@@ -40,8 +40,12 @@ if [ "$PLAT" = mac-arm64 ] && ! has_rosetta; then
   has_rosetta || fail "Rosetta 2 沒有裝成功（編譯板子的程式需要）：在終端機貼上 sudo softwareupdate --install-rosetta --agree-to-license，輸入電腦的登入密碼，裝好再執行一次"
 fi
 
-# 2. 安裝位置要是英文路徑：中文路徑會讓板子端（arduino-cli）編譯失敗
-case "$DEST" in *[!\ -~]*) fail "安裝位置要是英文路徑（現在是 $DEST）" ;; esac
+# 2. 安裝位置要是英文路徑：中文路徑會讓板子端（arduino-cli）編譯失敗。
+#    用 C 語系的 tr 把看得見的 ASCII 字元（八進位 040–176）刪光，還有剩就是有別的字。不用 case 的字元範圍判斷：
+#    新版 macOS 的語系排序不照 ASCII，英文路徑也會被當成有中文（2026-12-03 學員的 Mac 踩到）。
+#    這支程式裡變數後面直接接中文字的地方一律寫 ${名稱}：Mac 內建的 bash 3.2 會把中文字的第一個位元組算進變數名，
+#    變成找不到的變數（「DEST?: unbound variable」）。兩件事 tests/install_mac.sh 的 M1、M2 會檢查
+[ -z "$(printf '%s' "$DEST" | LC_ALL=C tr -d '\040-\176')" ] || fail "安裝位置要是英文路徑（現在是 ${DEST}）"
 
 # 3. 找隨身碟上的安裝包
 PACK="${BABIT_PACK:-}"
@@ -55,7 +59,7 @@ PACK="$(cd "$PACK" && pwd)"
 # 工作位置換到家目錄：從隨身碟按兩下時工作位置在隨身碟上；學員照提示中途拔掉隨身碟後，之後再開的程式會找不到工作位置
 cd "$HOME" 2>/dev/null || cd /
 SRC="$PACK/$PLAT"
-say "安裝包：$PACK（$PLAT）"
+say "安裝包：${PACK}（${PLAT}）"
 say "安裝位置：$DEST"
 
 # 磁碟空間：第一次安裝約要 11 GB（裝完約 8.5 GB，安裝時另外暫放 1.9 GB 的 ESP32 壓縮檔；emsdk 壓縮檔解完就刪），先檢查，免得裝到一半才失敗；
@@ -103,7 +107,7 @@ else
   rm -rf "$DEST/.git"
   "$GIT" -C "$DEST" init -q || fail "下載程式失敗（git init）"
   "$GIT" -C "$DEST" remote add origin "$REPO" || fail "下載程式失敗（git remote）"
-  "$GIT" -C "$DEST" fetch --depth 1 origin "$BRANCH" || fail "下載程式失敗：請確認網路連線（$REPO）"
+  "$GIT" -C "$DEST" fetch --depth 1 origin "$BRANCH" || fail "下載程式失敗：請確認網路連線（${REPO}）"
   "$GIT" -C "$DEST" checkout -q -f -B "$BRANCH" --track "origin/$BRANCH" || fail "下載程式失敗（git checkout）"
 fi
 

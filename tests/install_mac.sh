@@ -57,6 +57,22 @@ out="$(BABIT_PACK="$PACK" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install)"; echo
 echo "$out" | grep -q "網頁預覽編譯器測試失敗" && [ -f "$D/station/server.js" ]
 check $? "I5 隨身碟名稱有空格：找得到安裝包裡的每個壓縮檔，裝到網頁預覽那一步"
 
+# M1、M2：Mac 內建的 bash 是 3.2、用的是 macOS 的語系，這兩個坑在 Git Bash（bash 5）跑不出來，改用讀程式的方式擋。
+#   2026-12-03 學員的 Mac 貼一行指令安裝，一開始就停在「bash: line 44: DEST?: unbound variable」，兩個坑一起踩到：
+#   M1 變數後面直接接中文字（"$DEST）"）：Mac 的 bash 會把中文字的第一個位元組算進變數名，變成找不到的變數（set -u 直接停）。要寫 "${DEST}）"
+#   M2 樣式裡的字元範圍（[!\ -~]）：新版 macOS 的語系排序不照 ASCII，範圍會漏字，英文路徑也被當成有中文
+for f in install.sh babit.command "usb/Mac安裝.command"; do
+  hits="$(LC_ALL=C grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]' "$HERE/$f" | cut -d: -f1 | tr '\n' ' ')"
+  [ -z "$hits" ]; check $? "M1 ${f}：變數後面沒有直接接中文字（要寫成 \${名稱}）${hits:+ → 第 ${hits}行}"
+  hits="$(LC_ALL=C grep -nE '\[[!^]?(\\.|[^] ])-(\\.|[^] ])' "$HERE/$f" | grep -v '^[0-9]*:[[:space:]]*#' | cut -d: -f1 | tr '\n' ' ')"
+  [ -z "$hits" ]; check $? "M2 ${f}：樣式裡沒有用字元範圍${hits:+ → 第 ${hits}行}"
+done
+
+# I8：安裝位置有中文：停下來，說出現在的位置（判斷的寫法換過，行為要一樣）
+out="$(BABIT_PACK="$PACK" BABIT_DEST="$WORK/中文資料夾/babit" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/i8.log"
+echo "$out" | grep -q "安裝位置要是英文路徑（現在是 .*中文資料夾/babit）" && [ ! -d "$WORK/中文資料夾" ]
+check $? "I8 安裝位置有中文：停下來，說出現在的位置"
+
 # C1：第一次下載程式失敗，修好再重跑，要能把程式下載回來
 D="$WORK/c1"; fake_arduino_done "$D"
 out="$(BABIT_PACK="$PACK" BABIT_DEST="$D" BABIT_REPO="$WORK/no-such-repo" run_install)"; echo "$out" > "$WORK/c1-first.log"
