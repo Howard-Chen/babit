@@ -125,9 +125,10 @@ const THREE = "  strip.fill(BLUE);\n  strip.dot(0, RED);\n  strip.dot(STRIP - 1,
 
     // 魔杖的編號要在除錯模式的文字視窗看（板子印 [wand] 魔杖 A1:B2:… 揮了一下）：編輯區是魔杖的程式時，
     // 就算沒改過，進除錯模式也要先問，不能直接換成零件檢查
-    const EXNAME = "魔杖測試_" + process.pid, EXID = "8x8/我的範例/" + EXNAME;
+    // （存成 16×16 的範例：工具頁沒選過尺寸時開頁是 16×16，重新整理後才看得到這張卡片）
+    const EXNAME = "魔杖測試_" + process.pid, EXID = "16x16/我的範例/" + EXNAME;
     try {
-      const saved = await fetch(STATION + "/examples", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ size: 8, name: EXNAME, code: WANDSK }) });
+      const saved = await fetch(STATION + "/examples", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ size: 16, name: EXNAME, code: WANDSK.replace("#define PANEL 8", "#define PANEL 16") }) });
       await page.reload({ waitUntil: "load" });
       await firstRun();
       await page.evaluate((name) => [...document.querySelectorAll(".card")].find((c) => c.querySelector(".cname").textContent === name).click(), EXNAME);

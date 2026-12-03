@@ -87,7 +87,11 @@ const alive = () => new Promise((resolve) => {
     };
 
     console.log("── 開頁：標題旁邊顯示雲端版與版本；要課堂代碼才能編譯");
-    const A = await open(BASE, ["不是這個", CODE]);
+    // 這位學員用的是 8×8 的燈板（瀏覽器記著選過 8×8）：下面存範例、存回、匯入切到 16×16 的情節都從 8×8 開始。
+    // 沒選過尺寸的話開頁是 16×16（test_ui.js 第 1 項在測）
+    const A = await open(BASE, ["不是這個", CODE], (page) => page.evaluateOnNewDocument(() => {
+      try { if (localStorage.getItem("babit.size") === null) localStorage.setItem("babit.size", "8"); } catch (_) {}
+    }));
     await A.running();
     const verText = await A.text("#ver");
     say(/^雲端版 · [0-9a-f]{7}/.test(verText) && (await A.shown("#ver")), "標題旁邊：" + verText);

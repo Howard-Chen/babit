@@ -336,9 +336,11 @@ window.__bp = state; window.__bpFw = fw; window.__bpAu = au;
 // ── 燈板尺寸（8×8／16×16）──────────────────────────────────────────
 // 切換＝換一組範例（examples/8x8 或 examples/16x16），不改編輯區裡程式的寫法；
 // 程式要編成哪一種燈板由程式開頭的 #define PANEL 決定。選擇記在這台電腦的瀏覽器裡。
+// 沒選過（剛裝好第一次開）就是 16×16：學員的燈板幾乎都是 16×16，預設選對才不會把 8×8 的程式燒進去（巴特 2026-12-04）；
+// 選過 8×8 的照樣記住。
 const SIZE_KEY = "babit.size";
-let size = 8;
-try { if (localStorage.getItem(SIZE_KEY) === "16") size = 16; } catch (_) { /* 瀏覽器不給存取就用 8×8 */ }
+let size = 16;
+try { if (localStorage.getItem(SIZE_KEY) === "8") size = 8; } catch (_) { /* 瀏覽器不給存取就用 16×16 */ }
 
 const setFw = (t) => { fwstatEl.textContent = t; };
 const stored = (k) => { try { return localStorage.getItem(k) || ""; } catch (_) { return ""; } };

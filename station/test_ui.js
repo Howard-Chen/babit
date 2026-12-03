@@ -46,9 +46,17 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
   try {
     await page.goto(STATION, { waitUntil: "load" });
 
-    // 1. 開頁：8×8、範例分組、第一個範例自動載入並執行；硬體設定頁已拿掉
+    // 1. 第一次開頁（這個瀏覽器沒記過尺寸）：16×16、第一個範例自動載入並執行——學員的燈板幾乎都是 16×16，
+    //    預設就選對，才不會把 8×8 的程式燒進 16×16 的燈板（巴特 2026-12-04）。選過 8×8 就記住，重新整理還是 8×8
     await page.waitForFunction(() => window.__bp && window.__bp.mod && /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 });
-    say(await page.$eval("#sz8", (el) => el.classList.contains("on")), "開頁是 8×8");
+    say(await page.$eval("#sz16", (el) => el.classList.contains("on")) && (await editor()).includes("#define PANEL 16"),
+        "第一次開頁是 16×16，編輯區載入 16×16 的第一個範例");
+    await page.click("#sz8");
+    await page.waitForFunction(() => window.__bp.n === 8 && /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 });
+    await page.reload({ waitUntil: "load" });
+    await page.waitForFunction(() => window.__bp && window.__bp.mod && /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 });
+    //    8×8：範例分組、第一個範例；硬體設定頁已拿掉
+    say(await page.$eval("#sz8", (el) => el.classList.contains("on")), "選過 8×8，重新整理後還是 8×8");
     // 「我的範例」不算：開發機的桌面捷徑開的就是這份工作區，8×8 的「我的範例」隨時可能有巴特自己存的東西
     say(JSON.stringify((await labels()).filter((l) => l !== "我的範例")) === JSON.stringify(["基本", "感測器"]), "8×8 範例分組：" + (await labels()).join("、"));
     say((await editor()).includes("#define PANEL 8") && (await editor()).includes("彩虹流動"), "編輯區載入 8×8 的第一個範例");
