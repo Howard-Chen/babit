@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/Howard-Chen/babit/main/install.sh | bash
 # 可用環境變數改設定（測試用）：BABIT_DEST、BABIT_PACK、BABIT_REPO、BABIT_BRANCH、BABIT_NO_SHORTCUT=1、BABIT_NEED_GB
 # 重跑是安全的：已經裝好的部分會略過；上次中斷（關視窗、拔隨身碟、沒網路）裝到一半的部分會整個重來。
-# 尚未在 Mac 上實測（2026-10-16 只在 Windows 的 Git Bash 模擬過：tests/install_mac.sh）。
+# 2026-12-04 第一次有學員的 Mac 照那一行指令裝成功；平常在 Windows 的 Git Bash 模擬（tests/install_mac.sh）。
 set -uo pipefail
 # 整支包在 main 裡、最後一行才呼叫：「curl … | bash」是邊下載邊執行，包起來 bash 會先讀完整支才開始跑——
 # 下載到一半斷線時什麼都不會做（不會跑半支程式），中途執行的指令也讀不到還沒跑到的程式。

@@ -14,10 +14,11 @@
    - `安裝教學.html` 是離線版的安裝與啟動教學（寫程式說明書第 1、2 章，單一個檔、圖都包在裡面）：Mac 學員按兩下打開，從上面複製那一行指令。不在這個 repo，由說明書專案（BabitManual）的 `build_offline.py` 產生
    - `Mac安裝.command` 不再放進隨身碟（macOS 會擋，學員過不了）；檔案和它的測試還留在 `usb/`、`tests/install_mac.sh`
 3. 裝在 `C:\babit`（Mac：`~/babit`），工具鏈在裡面的 `tools/`（不進版控）。電腦要有約 11 GB 空間（裝完約 8.5 GB；安裝程式一開始會先檢查）。安裝包放在電腦硬碟上實測約 2 分鐘，從隨身碟裝視隨身碟速度再多幾分鐘。完成後桌面有 babit 捷徑：按兩下會先自動更新（`git pull`），再啟動編譯站、打開工具頁。
+   - Windows 可以選裝在哪一顆硬碟（2026-12-05，上課有學員的 C 槽滿了）：預設 C 槽；電腦有別顆夠裝的本機硬碟時，安裝程式會先問一句「直接按 Enter 裝在 C 槽；要換一顆就輸入代號再按 Enter」。C 槽不夠 11 GB 時預設改成剩最多的那一顆（只有一顆可以裝就不問、直接裝過去並說明）。不裝在隨身碟這類可卸除的磁碟，也不裝在放安裝包的那一顆；以前裝過就回同一個地方、不再問。裝在別顆時是 `X:\babit`，桌面捷徑照樣指過去。要自己指定資料夾：先設 `BABIT_DEST`（英文路徑）再跑一行指令。Mac 一律裝在 `~/babit`
    - 隨身碟比學員少：要用的壓縮檔先全部複製到電腦，複製完就顯示「隨身碟用完了，可以拔下來給下一位同學」，解壓縮和第一次編譯在拔掉之後做。安裝程式先把工作位置換到電腦上，兩個雙擊檔也不會再回隨身碟讀自己。
 4. 重裝或補裝：同一行指令再跑一次，已經裝好的部分會略過。
 
-> Mac 版（`install.sh`、`babit.command`）還沒有在 Mac 上從頭到尾實測過。2026-12-03 第一次有學員的 Mac 照一行指令裝，一開始就停在 `bash: line 44: DEST?: unbound variable`：Mac 內建的 bash 3.2 會把變數後面緊接的中文字的第一個位元組算進變數名（`"$DEST）"` 要寫成 `"${DEST}）"`），加上新版 macOS 的語系排序不照 ASCII、`case` 的字元範圍 `[!\ -~]` 把英文路徑當成有中文。兩個都修了，`tests/install_mac.sh` 的 M1、M2 用讀程式的方式擋（Git Bash 是 bash 5，跑不出這兩個問題）。寫給 Mac 跑的 shell 程式：變數後面接中文一律加大括號、不要用字元範圍。
+> Mac 版：2026-12-04 第一次有學員的 Mac 照一行指令裝成功（修正下面兩個問題之後；啟動器 `babit.command` 和在 Mac 上燒錄還沒有回報）。2026-12-03 第一次有學員的 Mac 照一行指令裝，一開始就停在 `bash: line 44: DEST?: unbound variable`：Mac 內建的 bash 3.2 會把變數後面緊接的中文字的第一個位元組算進變數名（`"$DEST）"` 要寫成 `"${DEST}）"`），加上新版 macOS 的語系排序不照 ASCII、`case` 的字元範圍 `[!\ -~]` 把英文路徑當成有中文。兩個都修了，`tests/install_mac.sh` 的 M1、M2 用讀程式的方式擋（Git Bash 是 bash 5，跑不出這兩個問題）。寫給 Mac 跑的 shell 程式：變數後面接中文一律加大括號、不要用字元範圍。
 
 ## 學員程式
 
@@ -257,7 +258,7 @@ node station/test_cloud.js              雲端模式的編譯站：/version、�
 node station/test_ui_cloud.js           雲端版的工具頁：版本顯示、課堂代碼、範例存在瀏覽器（重新整理還在、別人看不到、主機沒多出檔案）、
                                         草稿自動存、匯入匯出、不能燒錄的瀏覽器開頁就提醒（puppeteer）
 （情境測試：需要桌面的 babit安裝包與開發機的 git、node，各跑幾分鐘；147 上安裝包在 `桌面\Babit巴比特\Babit隨身碟\babit安裝包`，上一層就是隨身碟最上層的樣子）
-powershell -ExecutionPolicy Bypass -File tests\install_win.ps1    安裝程式：下載失敗後重跑、解壓到一半、中文帳號、一行指令、照提示中途拔隨身碟（subst 模擬；加 u3 另做一次全新安裝，約 8 GB）
+powershell -ExecutionPolicy Bypass -File tests\install_win.ps1    安裝程式：下載失敗後重跑、解壓到一半、中文帳號、一行指令、選裝在哪一顆硬碟（d1，假的磁碟清單）、照提示中途拔隨身碟（subst 模擬；加 u3 另做一次全新安裝，約 8 GB）
 powershell -ExecutionPolicy Bypass -File tests\launcher_win.ps1   啟動器：更新到自己的新版、編譯站啟動失敗時視窗留著
 bash tests/install_mac.sh                                         Mac 安裝程式與啟動器（在 Git Bash 用假的安裝包模擬，含中途拔隨身碟、沒裝 Rosetta 自己裝、從管線讀進來、只下載到一半）
 ```

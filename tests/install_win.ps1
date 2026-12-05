@@ -257,5 +257,63 @@ if ($only -contains "u3") {
   }
 }
 
+# D1：裝在哪一顆硬碟（2026-12-05 上課有學員的 C 槽滿了）。預設系統槽；有別顆夠裝的本機硬碟就問一句（直接按 Enter＝預設、
+#     輸入代號＝換那一顆）；系統槽不夠裝時預設改成剩最多的那一顆，只有一顆可以裝就不問。
+#     三顆「硬碟」是 subst 掛的代號（指到暫存資料夾），剩餘空間與類型用 BABIT_FAKE_DRIVES 假裝
+#     （「根目錄=剩幾 GB=類型」用分號隔開，第一個當系統槽），鍵盤的回答用 BABIT_PICK 代替（「-」＝直接按 Enter）。
+#     程式來源故意給錯的：裝完 git 就停，幾秒一輪，只看裝在哪裡
+if ((Want "d1") -and -not ([IO.File]::ReadAllText($installer, $utf8)).Contains("BABIT_FAKE_DRIVES")) {
+  # 這一項不指定安裝位置：安裝程式不認得假的磁碟清單的話會真的裝到 C:\babit，所以不跑
+  Say-Check $false "D1 安裝程式不認得 BABIT_FAKE_DRIVES（還沒有自己換硬碟的功能）：這一項不跑，免得裝到真的 C:\babit"
+} elseif (Want "d1") {
+  $sysDir = Join-Path $work "d1-sys"; $othDir = Join-Path $work "d1-other"; $bigDir = Join-Path $work "d1-big"
+  New-Item -ItemType Directory -Force $sysDir, $othDir, $bigDir | Out-Null
+  $ds = Free-Drive; & subst $ds $sysDir | Out-Null
+  $do = Free-Drive; & subst $do $othDir | Out-Null
+  $db = Free-Drive; & subst $db $bigDir | Out-Null
+  try {
+    function Drive-Run([string]$name, [string]$fake, [hashtable]$extra = @{}) {
+      foreach ($d in $sysDir, $othDir, $bigDir) { Get-ChildItem -LiteralPath $d -Force | Where-Object { $_.Name -ne "pack" } | Remove-Item -Recurse -Force }
+      $e = With @{ BABIT_DEST = $null; BABIT_NEED_GB = "11"; BABIT_REPO = (Join-Path $work "no-such-repo"); BABIT_FAKE_DRIVES = $fake; BABIT_PICK = "-" }
+      foreach ($k in $extra.Keys) { $e[$k] = $extra[$k] }
+      return (Install-Run ("d1-" + $name) $e)
+    }
+    $o = Drive-Run "a" "$ds\=2=Fixed;$do\=100=Fixed"
+    Say-Check ($o.Contains("安裝位置：$do\babit") -and ($o -match "空間不夠") -and ($o -match "改裝到") -and ($o -notmatch "直接按 Enter") -and (Test-Path "$do\babit\tools\git") -and -not (Test-Path "$ds\babit")) `
+      "D1 系統槽只剩 2 GB、只有另一顆夠裝：不問，說明空間不夠、改裝到那一顆（$do\babit），系統槽沒有留下東西"
+    $o = Drive-Run "b" "$ds\=50=Fixed;$do\=100=Fixed"
+    Say-Check ($o.Contains("安裝位置：$ds\babit") -and ($o -match "可以裝在這幾顆硬碟") -and ($o -match "直接按 Enter 裝在") -and ($o -notmatch "改裝到") -and (Test-Path "$ds\babit\tools\git") -and -not (Test-Path "$do\babit")) `
+      "D1 系統槽夠、還有別顆：問一句，直接按 Enter 就裝在系統槽"
+    $o = Drive-Run "h" "$ds\=50=Fixed;$do\=100=Fixed" @{ BABIT_PICK = $do.Substring(0, 1).ToLower() }
+    Say-Check ($o.Contains("安裝位置：$do\babit") -and ($o -match "改裝到") -and (Test-Path "$do\babit\tools\git") -and -not (Test-Path "$ds\babit")) "D1 系統槽夠、輸入別顆的代號（小寫也可以）：裝到那一顆"
+    $o = Drive-Run "j" "$ds\=50=Fixed;$do\=100=Fixed" @{ BABIT_PICK = "9" }
+    Say-Check ($o.Contains("安裝位置：$ds\babit") -and ($o -match "沒有「9」這一顆")) "D1 輸入的代號不在選項裡：說沒有這一顆，照預設裝在系統槽"
+    $o = Drive-Run "k" "$ds\=2=Fixed;$do\=100=Fixed;$db\=300=Fixed"
+    Say-Check ($o.Contains("安裝位置：$db\babit") -and ($o -match "空間不夠") -and ($o -match "直接按 Enter 裝在") -and -not (Test-Path "$ds\babit") -and -not (Test-Path "$do\babit")) `
+      "D1 系統槽不夠、有兩顆夠裝：問一句，直接按 Enter 裝在剩最多的那一顆"
+    $o = Drive-Run "l" "$ds\=2=Fixed;$do\=100=Fixed;$db\=300=Fixed" @{ BABIT_PICK = $do.Substring(0, 1) }
+    Say-Check ($o.Contains("安裝位置：$do\babit") -and -not (Test-Path "$db\babit")) "D1 系統槽不夠、輸入另一顆的代號：裝到指定的那一顆"
+    # 上次已經裝在另一顆硬碟：這次系統槽就算夠，也要回同一個地方（不然會裝出第二份）
+    $o = Drive-Run "c0" "$ds\=2=Fixed;$do\=100=Fixed"          # 先在另一顆硬碟留下一份（有 tools、沒有程式）
+    New-Item -ItemType Directory -Force "$do\babit\station" | Out-Null; Set-Content "$do\babit\station\server.js" "// stand-in"
+    $e = With @{ BABIT_DEST = $null; BABIT_NEED_GB = "11"; BABIT_REPO = (Join-Path $work "no-such-repo"); BABIT_FAKE_DRIVES = "$ds\=50=Fixed;$do\=100=Fixed"; BABIT_PICK = "-" }
+    $o = Install-Run "d1-c" $e
+    Say-Check ($o.Contains("安裝位置：$do\babit") -and ($o -notmatch "直接按 Enter") -and -not (Test-Path "$ds\babit")) "D1 上次裝在另一顆硬碟：重跑回同一個地方、不再問，不在系統槽裝第二份"
+    $o = Drive-Run "d" "$ds\=2=Fixed;$do\=5=Fixed"
+    Say-Check (($o -match "沒有完成") -and ($o -match "磁碟空間不夠") -and $o.Contains($ds.TrimEnd("\")) -and $o.Contains($do.TrimEnd("\")) -and -not (Test-Path "$ds\babit") -and -not (Test-Path "$do\babit")) `
+      "D1 每一顆都不夠：停下來，說每一顆各剩多少，什麼都沒建"
+    $o = Drive-Run "e" "$ds\=2=Fixed;$do\=100=Removable"
+    Say-Check (($o -match "磁碟空間不夠") -and -not (Test-Path "$do\babit")) "D1 另一顆是隨身碟這類可卸除的：不裝在上面"
+    New-Item -ItemType Directory -Force "$othDir\pack\windows" | Out-Null
+    $o = Drive-Run "f" "$ds\=2=Fixed;$do\=100=Fixed" @{ BABIT_PACK = "$do\pack" }
+    Say-Check (($o -match "磁碟空間不夠") -and -not (Test-Path "$do\babit")) "D1 另一顆是放安裝包的那一顆（外接硬碟）：不裝在上面"
+    # 指定了安裝位置（BABIT_DEST）：照指定的，不自己換
+    $o = Install-Run "d1-g" (With @{ BABIT_DEST = "$ds\mybabit"; BABIT_NEED_GB = "11"; BABIT_REPO = (Join-Path $work "no-such-repo"); BABIT_FAKE_DRIVES = "$ds\=50=Fixed;$do\=100=Fixed" })
+    Say-Check ($o.Contains("安裝位置：$ds\mybabit") -and (Test-Path "$ds\mybabit\tools\git")) "D1 指定了安裝位置：照指定的"
+  } finally {
+    & subst $db /d 2>$null | Out-Null; & subst $do /d 2>$null | Out-Null; & subst $ds /d 2>$null | Out-Null
+  }
+}
+
 Write-Host (if2 $script:bad ("`n" + $script:bad + " 項不符 → FAIL") "`n全部通過 → PASS")
 exit (if2 $script:bad 1 0)

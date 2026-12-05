@@ -3,15 +3,16 @@
 #   powershell -ExecutionPolicy Bypass -Command "iex ((irm https://raw.githubusercontent.com/Howard-Chen/babit/main/install.ps1).TrimStart([char]0xFEFF))"
 # TrimStart 是拿掉檔頭的 BOM：這個檔案要存成 UTF-8 with BOM，PowerShell 5.1 直接執行時中文才不會變亂碼；
 #   但 irm 會把 BOM 留在字串開頭，交給 iex 時 BOM 黏著第一行的 #，變成找不到的指令、冒出一段紅字。
+# 預設裝在 C:\babit；電腦有別顆夠裝的本機硬碟時會問要不要換（直接按 Enter＝預設），C 槽不夠裝時預設改成別顆。
 # 可用環境變數改設定（測試用）：BABIT_DEST 安裝位置、BABIT_PACK 安裝包資料夾、BABIT_REPO、BABIT_BRANCH、
-#   BABIT_NO_SHORTCUT=1 不建桌面捷徑、BABIT_NEED_GB 磁碟空間門檻。
+#   BABIT_NO_SHORTCUT=1 不建桌面捷徑、BABIT_NEED_GB 磁碟空間門檻、BABIT_FAKE_DRIVES 假裝這台電腦有哪些磁碟、BABIT_PICK 代替鍵盤回答要裝哪一顆。
 # 重跑是安全的：已經裝好的部分會略過；上次中斷（關視窗、拔隨身碟、沒網路）裝到一半的部分會整個重來。
 # 情境測試：tests\install_win.ps1
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 function Install-Babit {
-  $dest   = if ($env:BABIT_DEST)   { $env:BABIT_DEST }   else { "C:\babit" }
+  # 安裝位置（$dest）在下面第 2 步決定：預設 C:\babit，可以選別顆硬碟
   $repo   = if ($env:BABIT_REPO)   { $env:BABIT_REPO }   else { "https://github.com/Howard-Chen/babit.git" }
   $branch = if ($env:BABIT_BRANCH) { $env:BABIT_BRANCH } else { "main" }
   $tar = Join-Path $env:SystemRoot "System32\tar.exe"      # Windows 10 以上內建的 bsdtar：zip、tar.gz 都解得開
@@ -47,10 +48,7 @@ function Install-Babit {
   Say "babit 安裝"
   Say "------------------------------------------"
 
-  # 1. 安裝位置要是英文路徑：中文路徑會讓板子端（arduino-cli）編譯失敗
-  if ($dest -notmatch '^[\x20-\x7E]+$') { throw "安裝位置要是英文路徑（現在是 $dest）" }
-
-  # 2. 找隨身碟上的安裝包：每個磁碟的根目錄、桌面
+  # 1. 找隨身碟上的安裝包：每個磁碟的根目錄、桌面
   $pack = $env:BABIT_PACK
   if (-not $pack) {
     $cands = @(Get-PSDrive -PSProvider FileSystem | ForEach-Object { Join-Path $_.Root "babit安裝包" })
@@ -62,14 +60,76 @@ function Install-Babit {
   }
   $win = Join-Path $pack "windows"
   Say "安裝包：$pack"
+
+  # 2. 裝在哪裡。第一次安裝約要 11 GB（裝完約 8.5 GB，安裝時另外暫放 1.9 GB 的 ESP32 壓縮檔；0.7 GB 的 emsdk 壓縮檔解完就刪）。
+  #    預設裝在系統槽（C:\babit）。這台電腦有別顆夠裝的本機硬碟時先問一句：直接按 Enter 就是預設的，要換就輸入代號
+  #    （巴特 2026-12-05：上課有學員的 C 槽滿了，要能選別顆）。系統槽不夠裝時，預設改成剩最多的那一顆；只有一顆可以裝就不問。
+  #    不裝在隨身碟這類可卸除的磁碟，也不裝在放安裝包的那一顆（拔掉就沒了）。
+  #    以前裝過（那一顆的 \babit 裡有程式）就回同一個地方、不問，不然重跑會裝出第二份。指定了 BABIT_DEST 就照指定的。
+  #    沒有人可以回答時（輸入被導向、測試）不問，直接用預設的；測試用 BABIT_PICK 代替鍵盤輸入（「-」＝直接按 Enter）。
+  $need = if ($env:BABIT_NEED_GB) { [double]$env:BABIT_NEED_GB } else { 11 }
+  # 這台電腦的磁碟（第一個是系統槽）；測試用 BABIT_FAKE_DRIVES 假裝：「根目錄=剩幾 GB=類型」用分號隔開
+  $disks = @(
+    if ($env:BABIT_FAKE_DRIVES) {
+      $env:BABIT_FAKE_DRIVES -split ';' | Where-Object { $_ } | ForEach-Object {
+        $p = $_ -split '='; New-Object psobject -Property @{ Root = $p[0]; Free = [double]$p[1]; Type = $p[2] } }
+    } else {
+      $sysRoot = $env:SystemDrive + "\"
+      $all = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady } | ForEach-Object {
+        New-Object psobject -Property @{ Root = $_.Name; Free = ($_.AvailableFreeSpace / 1GB); Type = [string]$_.DriveType } })
+      $all | Where-Object { $_.Root -eq $sysRoot }
+      $all | Where-Object { $_.Root -ne $sysRoot }
+    })
+  $letter = { param($d) $d.Root.Substring(0, 1).ToUpper() }
+  $moved = $false
+  if ($env:BABIT_DEST) { $dest = $env:BABIT_DEST }
+  else {
+    $sys = $disks[0]
+    $packRoot = [System.IO.Path]::GetPathRoot($pack)
+    $others = @($disks | Select-Object -Skip 1 | Where-Object { $_.Type -eq "Fixed" -and $_.Root -ne $packRoot })
+    $had = @(@($sys) + $others | Where-Object { Test-Path (Join-Path $_.Root "babit\station\server.js") } | Select-Object -First 1)
+    if ($had.Count) { $pick = $had[0] }
+    else {
+      $sysOk = $sys.Free -ge $need
+      $alts = @($others | Where-Object { $_.Free -ge $need } | Sort-Object Free -Descending)
+      if (-not $sysOk -and -not $alts.Count) {
+        $each = (@($sys) + $others | ForEach-Object { "{0}: 只剩 {1:0.0} GB" -f (& $letter $_), $_.Free }) -join "、"
+        throw ("磁碟空間不夠：要 {0} GB，{1}。清出空間再執行一次" -f $need, $each)
+      }
+      if (-not $sysOk) { Say ("{0} 槽空間不夠（要 {1} GB，只剩 {2:0.0} GB）。" -f (& $letter $sys), $need, $sys.Free) }
+      $pick = if ($sysOk) { $sys } else { $alts[0] }
+      $choices = @(@($sys | Where-Object { $sysOk }) + $alts)
+      $canAsk = $false
+      try { $canAsk = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { }
+      if ($choices.Count -gt 1 -and ($env:BABIT_PICK -or $canAsk)) {
+        Say ("可以裝在這幾顆硬碟：" + (($choices | ForEach-Object { "{0} 槽（剩 {1:0} GB）" -f (& $letter $_), $_.Free }) -join "、"))
+        $ask = "直接按 Enter 裝在 {0} 槽；要換一顆就輸入代號（例如 {1}）再按 Enter" -f (& $letter $pick), (& $letter ($choices | Where-Object { $_.Root -ne $pick.Root } | Select-Object -First 1))
+        for ($n = 0; $n -lt 3; $n++) {
+          if ($env:BABIT_PICK) { Say $ask; $ans = $env:BABIT_PICK; if ($ans -eq "-") { $ans = "" } }
+          else { $ans = Read-Host ("  " + $ask) }
+          $ans = ("" + $ans).Trim()
+          if (-not $ans) { break }
+          $c = [int][char]$ans[0]
+          if ($c -ge 0xFF21 -and $c -le 0xFF5A) { $c -= 0xFEE0 }      # 全形的英文字母當成半形
+          $hit = @($choices | Where-Object { (& $letter $_) -eq ([string][char]$c).ToUpper() } | Select-Object -First 1)
+          if ($hit.Count) { $pick = $hit[0]; break }
+          Say ("沒有「{0}」這一顆：請切成英文輸入再打一次代號，或直接按 Enter。" -f $ans)
+          if ($env:BABIT_PICK) { break }
+        }
+      }
+      if ($pick.Root -ne $sys.Root) { $moved = $true; Say ("改裝到 {0} 槽（還有 {1:0.0} GB）。" -f (& $letter $pick), $pick.Free) }
+    }
+    $dest = Join-Path $pick.Root "babit"
+  }
+  # 安裝位置要是英文路徑：中文路徑會讓板子端（arduino-cli）編譯失敗
+  if ($dest -notmatch '^[\x20-\x7E]+$') { throw "安裝位置要是英文路徑（現在是 $dest）" }
   Say "安裝位置：$dest"
 
-  # 磁碟空間：第一次安裝約要 11 GB（裝完約 8.5 GB，安裝時另外暫放 1.9 GB 的 ESP32 壓縮檔；0.7 GB 的 emsdk 壓縮檔解完就刪），先檢查，免得裝到一半才失敗；
-  # ESP32 核心已經裝好（重跑）就不檢查
-  $need = if ($env:BABIT_NEED_GB) { [double]$env:BABIT_NEED_GB } else { 11 }
+  # 磁碟空間先檢查，免得裝到一半才失敗；ESP32 核心已經裝好（重跑）就不檢查
   if (-not (Test-Path (Join-Path $dest "tools\arduino\data\packages\esp32\hardware\esp32\3.3.11"))) {
     $drive = [System.IO.Path]::GetPathRoot($dest)
-    $free = (New-Object System.IO.DriveInfo $drive).AvailableFreeSpace / 1GB
+    $known = @($disks | Where-Object { $_.Root -eq $drive } | Select-Object -First 1)
+    $free = if ($known.Count) { $known[0].Free } else { (New-Object System.IO.DriveInfo $drive).AvailableFreeSpace / 1GB }
     if ($free -lt $need) { throw ("磁碟空間不夠：要 {0} GB，{1} 只剩 {2:0.0} GB。清出空間再執行一次" -f $need, $drive, $free) }
   }
   $tools = Join-Path $dest "tools"
@@ -216,6 +276,7 @@ function Install-Babit {
   }
   Write-Host ""
   Say "完成！按兩下桌面的 babit 就能開始。"
+  if ($moved) { Say "（這台電腦的程式裝在 $dest，不是 C 槽）" }
   Write-Host ""
 }
 
