@@ -1,0 +1,6 @@
+# 建映像時只看需要的三樣（.dev.vars 裡有代碼，不能進映像）
+*
+!src/
+!src/*.js
+!package.json
+!Dockerfile

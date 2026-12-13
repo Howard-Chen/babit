@@ -2,7 +2,7 @@
 # 照提示中途拔掉隨身碟（用 subst 做一個磁碟代號當隨身碟）。
 # 需要桌面（或 BABIT_PACK）的「babit安裝包」；c1、c2 在暫存資料夾裝東西（約 2 GB、幾分鐘），
 # i4、i1、u1 在一份完整安裝上重跑安裝程式（BABIT_FULL，預設 D:\babit-test），很快；u2 用假的安裝程式，幾秒。
-# 用法：powershell -ExecutionPolicy Bypass -File tests\install_win.ps1 [c1] [c2] [i4] [i1] [u1] [u2]（不給＝全部）
+# 用法：powershell -ExecutionPolicy Bypass -File tests\install_win.ps1 [c1] [c2] [i4] [i1] [u1] [u2] [k1]（不給＝全部；k1 是無線上傳的代碼，幾秒）
 # BABIT_TEST_DIR 改暫存位置（要英文路徑）。需要開發機的 git 與 node。
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
@@ -313,6 +313,31 @@ if ((Want "d1") -and -not ([IO.File]::ReadAllText($installer, $utf8)).Contains("
   } finally {
     & subst $db /d 2>$null | Out-Null; & subst $do /d 2>$null | Out-Null; & subst $ds /d 2>$null | Out-Null
   }
+}
+
+# K1：無線上傳的代碼（2026-12-09）。安裝包裡有 ota_code.txt 就複製成安裝資料夾的 local\ota_code.txt（已經有也蓋過去：新的隨身碟帶新的代碼）；
+#     沒有就略過、不算錯，原本的留著。代碼不印在畫面上。安裝包是假的（只放真的 git 壓縮檔），下載完程式就停在 arduino-cli，幾秒一輪
+if (Want "k1") {
+  $kp = Join-Path $work "k1-pack"
+  New-Item -ItemType Directory -Force (Join-Path $kp "windows\git") | Out-Null
+  Copy-Item (Get-ChildItem (Join-Path $pack "windows\git") -Filter "dugite-native-*.tar.gz" | Select-Object -First 1).FullName (Join-Path $kp "windows\git")
+  $d = Join-Path $work "k1"
+  $cf = Join-Path $d "local\ota_code.txt"
+  [IO.File]::WriteAllText((Join-Path $kp "ota_code.txt"), "  K1-First-Code`r`n", $utf8)
+  $o = Install-Run "k1-a" (With @{ BABIT_DEST = $d; BABIT_PACK = $kp })
+  $got = if (Test-Path $cf) { [IO.File]::ReadAllText($cf) } else { "" }
+  Say-Check (($got.Trim() -eq "K1-First-Code") -and ($o -match "代碼") -and ($o -notmatch "K1-First-Code") -and (Head-Ok $d)) "K1 安裝包有 ota_code.txt：複製成 local\ota_code.txt，畫面上不印代碼"
+  [IO.File]::WriteAllText((Join-Path $kp "ota_code.txt"), "K1-Second-Code`n", $utf8)
+  $o = Install-Run "k1-b" (With @{ BABIT_DEST = $d; BABIT_PACK = $kp })
+  $got = if (Test-Path $cf) { [IO.File]::ReadAllText($cf) } else { "" }
+  Say-Check ($got.Trim() -eq "K1-Second-Code") "K1 重跑、隨身碟帶的是新的代碼：蓋過去"
+  Remove-Item (Join-Path $kp "ota_code.txt")
+  $o = Install-Run "k1-c" (With @{ BABIT_DEST = $d; BABIT_PACK = $kp })
+  $got = if (Test-Path $cf) { [IO.File]::ReadAllText($cf) } else { "" }
+  Say-Check (($got.Trim() -eq "K1-Second-Code") -and ($o -notmatch "代碼") -and ($o -match "arduino-cli")) "K1 安裝包沒有 ota_code.txt：略過（原本的留著），照樣往下裝"
+  $e = Join-Path $work "k1-none"
+  $o = Install-Run "k1-d" (With @{ BABIT_DEST = $e; BABIT_PACK = $kp })
+  Say-Check ((Head-Ok $e) -and -not (Test-Path (Join-Path $e "local"))) "K1 全新安裝、安裝包沒有 ota_code.txt：不建 local 資料夾，程式照樣下載"
 }
 
 Write-Host (if2 $script:bad ("`n" + $script:bad + " 項不符 → FAIL") "`n全部通過 → PASS")

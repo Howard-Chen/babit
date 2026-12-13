@@ -29,6 +29,10 @@ void bp_tick(float t) {
   if (!bp_setup_done) bp_wand_ok = true;   // 預覽沒有無線：一律當成開好了
   bp_wand_poll();       // 魔杖：工具頁的「揮魔杖」按鈕（bp_wand_wave）
 #endif
+#ifdef BP_LINK
+  if (!bp_setup_done) bp_link_ok = true;   // 預覽沒有無線：一律當成開好了
+  bp_link_poll();       // 互傳：這一格讀得到到現在收到的（預覽只有測試餵的 bp_link_feed）
+#endif
   if (!bp_setup_done) {
     bp_setup_done = true;
     setup();
@@ -126,6 +130,50 @@ int bp_wand_on() { return 0; }
 
 EMSCRIPTEN_KEEPALIVE
 void bp_wand_wave() {}
+#endif
+
+// 燈板互傳（學員程式的 #define LINK "房間名"）：預覽沒有無線，送出去沒人收、收不到東西。以下給測試用：
+//   bp_link_feed：把 bp_link_buffer 裡 len 個位元組當成收到的 ESP-NOW 封包（nowMs＝收到的時間），跟板子走同一條路（bp_radio_take，
+//     有魔杖的話魔杖也看得到），回傳互傳那邊的判斷：0＝不是互傳的封包、1＝收進收件匣、2＝別的房間、3＝太長
+//   bp_link_sent_buf／bp_link_sent_len：最後一次 link.send() 組出來的整包；bp_link_set_id：指定這一片的編號（預覽是 0）
+//   bp_link_capacity／bp_link_dropped：收件匣放幾包、滿了丟掉幾包；bp_link_code_of：MAC（前三組、後三組）算出來的 4 位數編號
+EMSCRIPTEN_KEEPALIVE
+int bp_link_code_of(int macHi, int macLo) {
+  const uint8_t mac[6] = { (uint8_t)(macHi >> 16), (uint8_t)(macHi >> 8), (uint8_t)macHi, (uint8_t)(macLo >> 16), (uint8_t)(macLo >> 8), (uint8_t)macLo };
+  return (int)bp_ota_pair_num(mac);
+}
+#ifdef BP_LINK
+static uint8_t bp_link_in[256];
+EMSCRIPTEN_KEEPALIVE
+int bp_link_on() { return 1; }
+
+EMSCRIPTEN_KEEPALIVE
+uint8_t* bp_link_buffer() { return bp_link_in; }
+
+EMSCRIPTEN_KEEPALIVE
+int bp_link_feed(int len, int nowMs) {
+  static const uint8_t mac[6] = {0x02, 0, 0, 0, 0, 0x01};
+  int w = 0;
+  return bp_radio_take(mac, bp_link_in, len < 0 ? 0 : (len > 256 ? 256 : len), (uint32_t)nowMs, &w);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint8_t* bp_link_sent_buf() { return bp_link_sent; }
+
+EMSCRIPTEN_KEEPALIVE
+int bp_link_sent_len() { return bp_link_sent_n; }
+
+EMSCRIPTEN_KEEPALIVE
+void bp_link_set_id(int id) { bp_link_me = id; }
+
+EMSCRIPTEN_KEEPALIVE
+int bp_link_capacity() { return BP_LINK_BOX; }
+
+EMSCRIPTEN_KEEPALIVE
+int bp_link_dropped() { return (int)bp_link_drop; }
+#else
+EMSCRIPTEN_KEEPALIVE
+int bp_link_on() { return 0; }
 #endif
 
 // 畫面座標 → 燈條上的第幾顆（板子送燈用的 bp_index，見 BatoPixel.h「燈板接線」）：測試核對燈板接線

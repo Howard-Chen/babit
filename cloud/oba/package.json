@@ -1,0 +1,16 @@
+{
+  "name": "babit-oba",
+  "private": true,
+  "description": "歐巴助教：Babit 雲端版給沒有訂閱 AI 的學員用的 AI 助教（另一個容器，連 Claude API）",
+  "license": "UNLICENSED",
+  "main": "server.js",
+  "scripts": {
+    "test": "node test_oba.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0"
+  }
+}

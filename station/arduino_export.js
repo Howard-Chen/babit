@@ -4,12 +4,16 @@
 //   <名稱>/BatoPixel.h           函式庫（firmware/BatoPixelS0 那一份）
 //   <名稱>/src/Adafruit_NeoPixel 燈條函式庫的原始碼（firmware/arduino_export/src，固定 1.15.5）——學員不用另外裝函式庫
 //   <名稱>/README.txt            Arduino IDE 的設定與上傳步驟；第二行「作品名稱：…」是匯出當時那張範例卡片的名稱
+//   <名稱>/partitions.csv        燈板的分割表（跟編譯站同一份，ota.js 的 PARTITIONS_CSV）：ESP32 核心看到草稿資料夾裡有這個檔就用它，
+//                                作品寫在 0x10000（ota_0）、更新程式留在後面（2026-12-09 巴特定）
+//   <名稱>/bp_ota_app.h          有這個檔，函式庫就照兩段式的作品編（開機按住按鈕 1 切到更新程式，跟編譯站編的一樣）
 // 名稱只能用英數字（Arduino 的規定），所以匯出時自動編號（babit_月日_序號）。
 // 匯入時作品名稱依序取：README.txt 的「作品名稱：」→ 程式第一行的註解（// 名稱）→ 資料夾（.ino）的名稱 → 「匯入的作品」。
 const fs = require("fs"), path = require("path");
 const { zipWrite, zipRead } = require("./zip.js");
 const { normalize, panelOf } = require("./sketch_prep.js");
 const { validName } = require("./catalog.js");
+const { PARTITIONS_CSV, APP_HEADER, appHeader } = require("./ota.js");
 
 const FW_LIB = path.join(__dirname, "..", "firmware", "BatoPixelS0", "BatoPixel.h");
 const ASSETS = path.join(__dirname, "..", "firmware", "arduino_export");
@@ -63,6 +67,8 @@ function packSketch({ name, code, title, date }) {
   const entries = [
     { name: `${name}/${name}.ino`, data: ino },
     { name: `${name}/BatoPixel.h`, data: fs.readFileSync(FW_LIB) },
+    { name: `${name}/${APP_HEADER}`, data: appHeader() },
+    { name: `${name}/partitions.csv`, data: PARTITIONS_CSV },
   ];
   for (const f of listFiles(path.join(ASSETS, "src"))) entries.push({ name: `${name}/src/${f}`, data: fs.readFileSync(path.join(ASSETS, "src", f)) });
   entries.push({ name: `${name}/README.txt`, data: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(readme, "utf8")]) });
@@ -85,8 +91,10 @@ function unpackSketch(buf) {
   const mains = inos.filter((i) => i.main);
   const pick = mains.length === 1 ? mains[0] : (inos.length === 1 ? inos[0] : null);
   if (!pick) throw new Error("zip 裡有好幾個 .ino，不知道要匯入哪一個：請一次匯入一個作品的 zip");
-  // 同一個資料夾裡還有別的程式檔＝學員在 Arduino IDE 加了分頁。工具的範例是單一檔案，只匯入主檔的話分頁裡的程式會不見
-  const tabs = files.filter((f) => f !== pick && f.dir === pick.dir && /\.(ino|pde|h|hh|hpp|c|cpp|s)$/i.test(f.file) && !/^batopixel\.h$/i.test(f.file));
+  // 同一個資料夾裡還有別的程式檔＝學員在 Arduino IDE 加了分頁。工具的範例是單一檔案，只匯入主檔的話分頁裡的程式會不見。
+  // 函式庫（BatoPixel.h）和匯出時一起帶的 bp_ota_app.h（無線上傳兩段式的開關）不算分頁
+  const tabs = files.filter((f) => f !== pick && f.dir === pick.dir && /\.(ino|pde|h|hh|hpp|c|cpp|s)$/i.test(f.file) &&
+                                   !/^(batopixel|bp_ota_app)\.h$/i.test(f.file));
   if (tabs.length) throw new Error("這個作品有好幾個分頁（" + tabs.slice(0, 3).map((f) => f.file).join("、") + (tabs.length > 3 ? "…" : "") +
     "），Babit 工具只收單一檔案的程式：請在 Arduino IDE 把分頁的內容貼回主程式，再壓縮一次");
   const code = normalize(pick.entry.read().toString("utf8").replace(/^﻿/, ""));

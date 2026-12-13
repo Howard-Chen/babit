@@ -43,6 +43,32 @@ check("匯出的 zip：同名資料夾裡有 .ino、BatoPixel.h、src/Adafruit_N
   assert.strictEqual(names.filter((n) => /\.ino$/i.test(n)).length, 1, "只能有一個 .ino（src 底下不能放 .ino）");
 });
 
+// 2026-12-09 巴特定：作品放第一格（0x10000）、更新程式放後面，學員回家用 Arduino IDE 上傳也不會蓋掉更新程式。
+// 匯出的草稿資料夾帶同一份 partitions.csv（ESP32 核心看到草稿資料夾裡有這個檔就用它），作品照兩段式編（bp_ota_app.h：開機按住按鈕 1 切到更新程式）
+check("匯出的 zip 帶 partitions.csv（跟編譯站同一份）與 bp_ota_app.h（作品照兩段式編）", () => {
+  const { PARTITIONS_CSV, APP_HEADER, appHeader } = require("./ota.js");
+  const f = files(packSketch({ name: "babit_1120_01", code: CODE }));
+  assert.ok(f["babit_1120_01/partitions.csv"], "少了 partitions.csv（要跟 .ino 放在同一個資料夾）");
+  assert.strictEqual(f["babit_1120_01/partitions.csv"].read().toString("utf8"), PARTITIONS_CSV, "partitions.csv 要跟編譯站（ota.js 的 PARTITIONS_CSV）一字不差");
+  assert.strictEqual(APP_HEADER, "bp_ota_app.h");
+  assert.ok(f["babit_1120_01/bp_ota_app.h"], "少了 bp_ota_app.h");
+  assert.strictEqual(f["babit_1120_01/bp_ota_app.h"].read().toString("utf8"), appHeader(), "bp_ota_app.h 要跟編譯站放的一樣");
+  assert.ok(!f["babit_1120_01/bp_ota_config.h"], "不能有 bp_ota_config.h（那是更新程式用的）");
+});
+
+check("README.txt：無線上傳那幾句（不用選 Partition Scheme、不要清除全部 Flash、別的草稿沒有 partitions.csv、Arduino IDE 自己的大小上限）", () => {
+  const t = files(packSketch({ name: "babit_1120_01", code: CODE }))["babit_1120_01/README.txt"].read().toString("utf8");
+  for (const kw of ["partitions.csv", "bp_ota_app.h", "Partition Scheme", "Erase All Flash", "1.25 MB", "USB 上傳一次"]) assert.ok(t.includes(kw), "README 少了「" + kw + "」");
+  assert.ok(!/問題排除|Q：|Q:/.test(t), "不要寫成問題排除表");
+});
+
+check("匯入自己匯出的 zip：bp_ota_app.h 不算分頁", () => {
+  const r = unpackSketch(packSketch({ name: "babit_1120_01", code: CODE }));
+  assert.deepStrictEqual(r, { code: CODE, folder: "babit_1120_01", title: "生命遊戲", size: 16 });
+  const z = zipWrite([{ name: "p/p.ino", data: CODE }, { name: "p/bp_ota_app.h", data: "x" }, { name: "p/partitions.csv", data: "x" }, { name: "p/BatoPixel.h", data: "x" }]);
+  assert.strictEqual(unpackSketch(z).title, "生命遊戲");
+});
+
 check("README.txt：寫明先解壓縮、開發板、USB CDC On Boot、草稿名稱；Windows 記事本打得開（BOM＋CRLF）", () => {
   const raw = files(packSketch({ name: "babit_1120_01", code: CODE }))["babit_1120_01/README.txt"].read();
   assert.ok(raw.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), "開頭要有 UTF-8 BOM");

@@ -1,0 +1,18 @@
+# 無線上傳（試做）的置物櫃。部署與本機測試見 README.md
+name = "babit-ota-locker"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+# 放進去幾秒沒人拿就過期（約定：10 分鐘）
+OTA_TTL_SEC = "600"
+
+[[durable_objects.bindings]]
+name = "LOCKER"
+class_name = "OtaLocker"
+
+# 免費方案只能用 SQLite 版的 Durable Object
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OtaLocker"]

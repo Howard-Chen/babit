@@ -11,3 +11,6 @@
 # 雲端版的檔案都在 Linux 容器裡用：一律 LF
 cloud/** text eol=lf
 .dockerignore text eol=lf
+
+# repo 附的更新程式（無線上傳兩段式，node dev/build_updater.js 產生）：二進位，不做行尾轉換
+station/updater/*.bin binary

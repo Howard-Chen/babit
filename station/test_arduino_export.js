@@ -97,6 +97,31 @@ const myFiles = () => ["8x8", "16x16"].flatMap((d) => {
     let c = await compile("esp32:esp32:esp32s3:CDCOnBoot=cdc", "ok");
     say(c.ok, "開發板 ESP32S3 Dev Module、USB CDC On Boot 開：編得過（" + c.sec + " 秒）" +
               (c.ok ? "" : "\n" + c.out.split(/\r?\n/).filter((l) => /error/i.test(l)).slice(0, 4).join("\n")));
+    // 2026-12-09：Arduino IDE 這條路（巴特定：作品放第一格，學員回家用 Arduino IDE 上傳不會蓋掉更新程式）。
+    // 照 README 寫的設定編（上面那一次），不上傳，只看建置資料夾：Arduino IDE 上傳就是照 flash_args 寫這幾個檔
+    {
+      const { PARTITIONS_CSV, LAYOUT } = require("./ota.js");
+      const B = path.join(TMP, "build", "ok");
+      const rd = (n) => { try { return fs.readFileSync(path.join(B, n)); } catch (_) { return null; } };
+      const csv = rd("partitions.csv");
+      say(!!csv && csv.toString("utf8") === PARTITIONS_CSV, "建置資料夾的 partitions.csv 是草稿資料夾帶的那一份（ESP32 核心自動用上，不用選 Partition Scheme）");
+      // partitions.bin：每筆 32 位元組，0xAA50 開頭；type(1) subtype(1) offset(4) size(4) label(16)
+      const pb = rd("babit_1120_01.ino.partitions.bin") || Buffer.alloc(0), tbl = [];
+      for (let at = 0; at + 32 <= pb.length && pb.readUInt16LE(at) === 0x50aa; at += 32)
+        tbl.push({ type: pb[at + 2], sub: pb[at + 3], off: pb.readUInt32LE(at + 4), size: pb.readUInt32LE(at + 8), label: pb.toString("latin1", at + 12, at + 28).replace(/\0+$/, "") });
+      const o0 = tbl.find((x) => x.type === 0 && x.sub === 0x10), fac = tbl.find((x) => x.type === 0 && x.sub === 0x00), nvs = tbl.find((x) => x.type === 1 && x.sub === 0x02);
+      say(!!o0 && o0.off === LAYOUT.ota0.offset && o0.size === LAYOUT.ota0.size && !!fac && fac.off === LAYOUT.factory.offset && fac.size === LAYOUT.factory.size &&
+          !!nvs && nvs.off === LAYOUT.nvs.offset && !tbl.some((x) => x.type === 0 && x.sub === 0x11),
+          "partitions.bin 是兩段式的分割表：" + tbl.map((x) => x.label + "@0x" + x.off.toString(16)).join("、"));
+      const fa = String(rd("flash_args") || "");
+      say(/^0x10000\s+babit_1120_01\.ino\.bin\s*$/m.test(fa) && /^0xe000\s+boot_app0\.bin\s*$/m.test(fa) && /^0x8000\s+babit_1120_01\.ino\.partitions\.bin\s*$/m.test(fa),
+          "flash_args（Arduino IDE 上傳照這個寫）：0x10000 放作品、0xE000 放 boot_app0、0x8000 放分割表：" + fa.trim().split(/\r?\n/).join("｜"));
+      say(LAYOUT.ota0.offset === 0x10000 && rd("boot_app0.bin") && rd("boot_app0.bin").readUInt32LE(0) === 1,
+          "0x10000 就是 ota_0（作品），boot_app0 指向 ota_0：上傳完開機跑作品，0x270000 的更新程式沒被碰到");
+      const app = rd("babit_1120_01.ino.bin") || Buffer.alloc(0);
+      say(app.includes(Buffer.from("[ota] 切到更新程式")), "作品照兩段式編：有「開機按住按鈕 1 切到更新程式」那一段（BP_OTA_APP）");
+      say(app.length > 0 && app.length <= 1310720, `作品 ${app.length.toLocaleString()} 位元組，在 Arduino IDE 自己的上限（1,310,720）以內`);
+    }
     c = await compile("esp32:esp32:esp32s3", "nocdc");
     say(!c.ok && c.out.includes("USB CDC On Boot") && c.out.includes("Enabled"),
         "USB CDC On Boot 沒開（Arduino IDE 的預設）：中文訊息擋下，講明要選 Enabled" + (c.ok ? "（結果編過了）" : ""));

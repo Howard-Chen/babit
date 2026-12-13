@@ -1,0 +1,16 @@
+{
+  "url": "https://ota.bato.tw",
+  "note": "node dev/build_updater.js 產生，不要手改；鍵見 station/ota.js 的 updaterKey",
+  "p8": {
+    "key": "5aa34592a4352f754e490461c8eacedf9985447d",
+    "file": "updater-p8.bin",
+    "size": 1232896,
+    "sha256": "d02a845dbdec4e9444d5c8a08ea8258cad827d34d66258e349d0496549891a58"
+  },
+  "p16": {
+    "key": "ee8f4edfcf6eb0d75dce47232dd1aaa488df4c0c",
+    "file": "updater-p16.bin",
+    "size": 1236992,
+    "sha256": "72db8e566482018aaf7b5023321be1fb3eb461d6bcd38feb366ddeff91b1e022"
+  }
+}

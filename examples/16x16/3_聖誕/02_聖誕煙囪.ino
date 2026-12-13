@@ -7,6 +7,7 @@ const float SOUND_LEVEL = 0.4f;     // 多大聲才會演 0～1，越小越敏�
 const float COOLDOWN = 2;           // 演完幾秒內不再觸發
 const float LOOP_REST = 3;          // 按住按鈕 1 五秒＝一直輪播；演完休息幾秒
 const float BRIGHT = 0.075f;        // 燈板亮度，調高只有接充電器才變亮
+const float PANEL_LEVEL = 0.75f;    // 燈板畫面再暗一點：1＝原本，接電腦也有效（燈條不變）
 const float STRIP_BRIGHT = 0.075f;  // 燈條亮度，同上
 #define STRIP 60                    // 燈條幾顆燈（接 B）
 const char* GREET1 = "MERRYXMAS";   // 第一段祝福：大寫英文或數字 9 個
@@ -895,7 +896,7 @@ void loop() {
   if (loopIconT > 0) { loopIconT -= dt; drawLoopIcon(clamp01(loopIconT / 0.4f)); }
 
   for (int y = 0; y < HEIGHT; y++)
-    for (int x = 0; x < WIDTH; x++) turnDot(x, y, rgb(toByte(fb[y][x].r), toByte(fb[y][x].g), toByte(fb[y][x].b)));
+    for (int x = 0; x < WIDTH; x++) turnDot(x, y, rgb(toByte(fb[y][x].r * PANEL_LEVEL), toByte(fb[y][x].g * PANEL_LEVEL), toByte(fb[y][x].b * PANEL_LEVEL)));
   for (int i = 0; i < STRIP; i++) strip.dot(i, rgb(toByte(sb[i].r), toByte(sb[i].g), toByte(sb[i].b)));
   show();                                          // 燈板和燈條一起送出
 }

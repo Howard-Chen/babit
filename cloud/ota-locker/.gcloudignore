@@ -1,0 +1,7 @@
+# gcloud run deploy --source 會把這個資料夾上傳去建映像：只放需要的三樣，其他一律不傳
+# （.dev.vars 裡有代碼，絕對不能傳上去）
+*
+!src/
+!src/*.js
+!package.json
+!Dockerfile

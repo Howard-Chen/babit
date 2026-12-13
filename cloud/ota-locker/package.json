@@ -1,0 +1,11 @@
+{
+  "name": "babit-ota-locker",
+  "private": true,
+  "description": "無線上傳（試做）的置物櫃：Cloudflare Worker＋Durable Object，用配對碼暫存編好的韌體、轉交給燈板",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "test": "node test/test_locker.js",
+    "test:dev": "node test/test_dev.js"
+  }
+}

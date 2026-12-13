@@ -6,7 +6,7 @@ dev
 tests
 usb
 bridge
-node_modules
+**/node_modules
 station/tmp
 station/cache
 preview/web

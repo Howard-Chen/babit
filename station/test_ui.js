@@ -34,6 +34,8 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
   const labels = () => page.$$eval(".glabel", (els) => els.map((e) => e.textContent));
   const titles = () => page.$$eval(".card .cname", (els) => els.map((e) => e.textContent));
   const editor = () => page.$eval("#code", (el) => el.value);
+  // 展開「存成我的範例」取名字的那一塊（2026-12-08 改版：分頁列右邊的存檔鍵；目前是自己的範例時用旁邊的「另存」）
+  const openSaveAs = () => page.evaluate(() => { const a = document.getElementById("saveas"); (a && !a.hidden ? a : document.getElementById("save")).click(); });
   const waitStatus = (re, timeout = 30000) =>
     page.waitForFunction((s) => new RegExp(s).test(document.getElementById("status").textContent), { timeout }, re.source);
   const setCodeAndRun = async (code) => {
@@ -58,7 +60,7 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     //    8×8：範例分組、第一個範例；硬體設定頁已拿掉
     say(await page.$eval("#sz8", (el) => el.classList.contains("on")), "選過 8×8，重新整理後還是 8×8");
     // 「我的範例」不算：開發機的桌面捷徑開的就是這份工作區，8×8 的「我的範例」隨時可能有巴特自己存的東西
-    say(JSON.stringify((await labels()).filter((l) => l !== "我的範例")) === JSON.stringify(["基本", "感測器"]), "8×8 範例分組：" + (await labels()).join("、"));
+    say(JSON.stringify((await labels()).filter((l) => l !== "我的範例")) === JSON.stringify(["內建範例"]), "8×8 範例分組（只分內建範例、我的範例）：" + (await labels()).join("、"));
     say((await editor()).includes("#define PANEL 8") && (await editor()).includes("彩虹流動"), "編輯區載入 8×8 的第一個範例");
     say(!(await page.$("#hwbtn")) && !(await page.$("#hw")), "硬體設定頁已拿掉");
     // 範例卡片：只有縮圖和標題（說明改放在滑鼠提示），每一組排成兩排——範例多了以後不用一直左右拖（2026-11-24）
@@ -131,8 +133,8 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     const saved = path.join(__dirname, "..", "examples", "8x8", "我的範例", NAME + ".ino");
     try {
       await setCodeAndRun(prog(8, OKBODY));
-      await page.click("#addex");
-      say(await visible("#addpanel") && (await text("#exnote")).includes("8×8／我的範例"), "按「＋ 新增範例」打開存檔面板");
+      await openSaveAs();
+      say(await visible("#addpanel") && (await text("#exnote")).includes("8×8／我的範例"), "按「存成我的範例」打開存檔面板");
       await page.type("#exname", NAME);
       await page.click("#exsave");
       await page.waitForFunction((n) => [...document.querySelectorAll(".card .cname")].some((e) => e.textContent === n), { timeout: 10000 }, NAME);
@@ -140,14 +142,14 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
       say(await page.$eval(".card.on .cname", (el) => el.textContent) === NAME, "剛存的卡片亮著");
       // 同名再存一次：確認覆蓋（確認視窗按確定）
       await page.$eval("#status", (el) => { el.textContent = ""; });
-      await page.click("#addex");
+      await openSaveAs();
       await page.$eval("#exname", (el) => { el.value = ""; });
       await page.type("#exname", NAME);
       await page.click("#exsave");
       await waitStatus(/已存成範例/, 10000);
       say(true, "同名範例確認後覆蓋");
       // 名稱不合法：面板裡顯示原因
-      await page.click("#addex");
+      await openSaveAs();
       await page.$eval("#exname", (el) => { el.value = ""; });
       await page.type("#exname", "a/b");
       await page.click("#exsave");
@@ -181,7 +183,8 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
       fs.rmSync(crlfFile, { force: true });
     }
 
-    // 9c. 改自己的範例：選到「我的範例」的卡片才有「🗑 刪除」，程式改過才有「💾 存回」；官方範例都沒有
+    // 9c. 改自己的範例（2026-12-08 改版）：自己的範例卡片右上角有刪除；分頁列的存檔鍵在自己的範例叫「存回」（改過才能按），
+    //     官方範例叫「存成我的範例」
     const MINE = "測試_存回";
     const mineFile = path.join(__dirname, "..", "examples", "8x8", "我的範例", MINE + ".ino");
     const editCode = (from, to) => page.$eval("#code", (el, a, b) => {
@@ -194,29 +197,31 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
       await page.reload({ waitUntil: "load" });
       await page.waitForFunction((n) => [...document.querySelectorAll(".card .cname")].some((e) => e.textContent === n) &&
         /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 }, MINE);
+      const delOf = (n) => page.evaluate((t) => { const c = [...document.querySelectorAll(".card")].find((e) => e.querySelector(".cname").textContent === t); return !!(c && c.parentElement.querySelector(".del")); }, n);
+      const saveState = () => page.$eval("#save", (el) => ({ t: el.textContent, off: el.disabled }));
       await clickCard("彩虹流動");
       await editCode("255, 255", "255, 200");
-      say(!(await visible("#exupdate")) && !(await visible("#exdelete")), "官方範例（改過也一樣）：沒有「存回」「刪除」");
+      say(!(await delOf("彩虹流動")) && /存成我的範例/.test((await saveState()).t), "官方範例（改過也一樣）：卡片沒有刪除，存檔鍵是「存成我的範例」");
       dialogs.length = 0;
       await clickCard(MINE);
-      say(await visible("#exdelete") && !(await visible("#exupdate")), "選到自己的範例：有「刪除」，還沒改所以沒有「存回」");
+      say(await delOf(MINE) && /存回/.test((await saveState()).t) && (await saveState()).off, "選到自己的範例：卡片有刪除，「存回」還沒改所以不能按");
       await editCode("RED", "BLUE");
-      say(await visible("#exupdate") && (await text("#exupdate")).includes(MINE), "改了程式：出現「" + (await text("#exupdate")) + "」");
+      say(!(await saveState()).off && (await text("#workname")) === MINE && await visible("#dirty"), "改了程式：「存回」可以按，名稱旁邊標「改過」");
       await page.$eval("#status", (el) => { el.textContent = ""; });
-      await page.click("#exupdate");
+      await page.click("#save");
       await waitStatus(/已存回/, 10000);
-      say(fs.readFileSync(mineFile, "utf8").includes("BLUE") && !(await visible("#exupdate")), "按「存回」：檔案換成新程式，按鈕收起來");
+      say(fs.readFileSync(mineFile, "utf8").includes("BLUE") && (await saveState()).off, "按「存回」：檔案換成新程式，鍵又不能按");
       await editCode("BLUE", "GREEN");
       await page.$eval("#status", (el) => { el.textContent = ""; });
       await page.keyboard.down("Control"); await page.keyboard.press("s"); await page.keyboard.up("Control");
       await waitStatus(/已存回/, 10000);
       say(fs.readFileSync(mineFile, "utf8").includes("GREEN"), "Ctrl+S 也會存回");
       dialogs.length = 0;
-      await page.click("#exdelete");
+      await page.evaluate((t) => { const c = [...document.querySelectorAll(".card")].find((e) => e.querySelector(".cname").textContent === t); c.parentElement.querySelector(".del").click(); }, MINE);
       await page.waitForFunction((n) => ![...document.querySelectorAll(".card .cname")].some((e) => e.textContent === n), { timeout: 10000 }, MINE);
       say(dialogs.length === 1 && dialogs[0].includes(MINE) && !fs.existsSync(mineFile),
-          "按「刪除」先問（" + (dialogs[0] || "沒有問") + "），確定後檔案與卡片都不見");
-      say((await editor()).includes("GREEN") && !(await visible("#exdelete")), "刪掉後程式還留在編輯區，刪除鈕收起來");
+          "按卡片上的刪除先問（" + (dialogs[0] || "沒有問") + "），確定後檔案與卡片都不見");
+      say((await editor()).includes("GREEN") && /存成我的範例/.test((await saveState()).t), "刪掉後程式還留在編輯區，存檔鍵回到「存成我的範例」");
       dialogs.length = 0;
       await clickCard("彩虹流動");
       say(dialogs.length === 1, "刪掉後換範例會先問，編輯區的程式不會悄悄不見");
@@ -232,7 +237,7 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     // 10b. 旋鈕與按鈕：預覽下方的滑桿＝knob.value()、按一下按鈕＝clicked()、按住＝pressed()；brightness() 調低時預覽變暗
     await setCodeAndRun(prog(8, "int clicks = 0;\n\nvoid setup() {\n  begin();\n}\n\nvoid loop() {\n  if (button1.clicked()) clicks++;\n" +
       "  clear();\n  dot(0, 0, rgb(knob.value() * 200, clicks * 10, button2.pressed() ? 255 : 0));\n  brightness(0.3f);\n  show();\n}\n"));
-    const px0 = () => page.evaluate(() => Array.from(window.__bp.mod.HEAPU8.subarray(window.__bp.ptr, window.__bp.ptr + 3)));
+    const px0 = () => page.evaluate(() => Array.from((window.__bp.fb || []).slice(0, 3)));
     const frames = (n) => page.evaluate((k) => new Promise((ok) => { const go = () => (k-- > 0 ? requestAnimationFrame(go) : ok()); go(); }), n);
     say(await visible("#knob") && await visible("#btn1") && await visible("#btn2") && await visible("#btn3") && await visible("#btn4"), "預覽下方有旋鈕滑桿與四顆按鈕");
     const spots = await page.evaluate(() => ["btn1", "btn2", "btn3", "btn4"].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
@@ -271,6 +276,8 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     const b4 = await page.$("#btn4"), box4 = await b4.boundingBox();
     await page.mouse.move(box4.x + box4.width / 2, box4.y + box4.height / 2);
     await page.mouse.down(); await frames(6);
+    // 預覽在沙箱裡：按鈕送進去、頻率拿回來，比以前慢一兩格（電腦忙的時候更久）。等到喇叭真的換成 880 Hz，最多 3 秒
+    await page.waitForFunction(() => window.__bpBuzz.out === 880 && window.__bpBuzz.osc && Math.round(window.__bpBuzz.osc.frequency.value) === 880, { timeout: 3000 }).catch(() => {});
     const ringing = await buzzNow();
     // 切到別的分頁時瀏覽器會暫停畫面更新，程式沒機會叫它停：頁面要自己先讓喇叭安靜（不然會一直響到切回來）
     const hiddenOut = await page.evaluate(() => {
@@ -296,7 +303,7 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     say(bz.hz === 880 && bz.out === 880 && !bz.muted, "程式一直叫它響 880 Hz：喇叭在響");
     await page.click("#buzzhud"); await frames(4);
     bz = await buzzNow();
-    const stored = () => page.evaluate(() => { try { return localStorage.getItem("babit-buzz-muted"); } catch (_) { return "讀不到"; } });
+    const stored = () => page.evaluate(() => { try { return localStorage.getItem("babit.buzzMuted"); } catch (_) { return "讀不到"; } });
     say(bz.muted && bz.out === 0 && bz.hz === 880 && /🔕 880 Hz/.test(bz.hud) && (await stored()) === "1",
         "按一下靜音：喇叭不出聲，畫面顯示「" + bz.hud + "」（程式還是在叫它響），而且記在瀏覽器裡");
     await page.click("#buzzhud"); await frames(4);
@@ -660,7 +667,7 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     await page.evaluate(() => { delete navigator.serial.getPorts; delete navigator.serial.requestPort; delete window.__fakeBoard; });
 
     // 11. 截圖給使用者看（station/tmp 不進版控）
-    await page.click("#addex");
+    await openSaveAs();
     await page.screenshot({ path: path.join(__dirname, "tmp", "ui_babit.png") });
     await page.click("#excancel");
 
@@ -1016,9 +1023,10 @@ export class ESPLoader {
         const t0 = Date.now();
         const stuckCard = await cardThumb(TH + "_卡住"), sneakCard = await cardThumb(TH + "_夾帶");
         say(!!stuckCard && stuckCard.bg === "" && Date.now() - t0 < 2000, "卡住的程式算不出縮圖：卡片留黑底，頁面沒有被卡住（" + (Date.now() - t0) + " 毫秒就回應）");
-        // 它的縮圖有算出來＝那段程式（連同夾帶的 JavaScript）確實在沙箱裡跑過，「沒有多出範例檔」才算數
-        say(!!sneakCard && sneakCard.bg.includes("data:image/png") && !fs.existsSync(planted) && (await tp.title()) === title0,
-            "夾帶 JavaScript 的程式在沙箱裡算縮圖（有算出來）：它送給編譯站的存檔請求被擋下，沒有多出範例檔");
+        // 2026-12-13 起編譯站核對編出來的東西（preview_guard.js）：夾帶 JavaScript 的程式編不過，縮圖算不出來，那段程式一次都沒跑。
+        // 沙箱本身擋不擋得住（編譯站被騙過的時候），在 test_ui_sandbox.js 用假的編譯結果測
+        say(!!sneakCard && sneakCard.bg === "" && !fs.existsSync(planted) && (await tp.title()) === title0,
+            "夾帶 JavaScript 的程式：編譯站不放行，縮圖算不出來（卡片留黑底），沒有多出範例檔");
         // 跟 station/thumb.js 的算法一致：同一份程式，工具頁算的縮圖每一個像素都跟 node 算的一樣
         const { loadModule } = require("./load_module.js");
         const { renderThumb } = require("./thumb.js");
@@ -1061,7 +1069,7 @@ export class ESPLoader {
           return c && c.querySelector(".thumb").style.backgroundImage !== "";
         }, { timeout: 15000 }, TH + "_正常").catch(() => {});
         const again = await cardThumb(TH + "_正常");
-        say(!!again && again.bg.includes("/thumb?id=") && again.frames === "28", "重新整理之後直接用編譯站存的那一張（" + (again ? again.bg : "找不到卡片") + "）");
+        say(!!again && again.bg.includes("thumb?id=") && again.frames === "28", "重新整理之後直接用編譯站存的那一張（" + (again ? again.bg : "找不到卡片") + "）");
         await new Promise((ok) => setTimeout(ok, 2500));
         tp.off("request", countThumb);
         say(thumbCompiles.length === 0, "算不出縮圖的那一份已經記住：重新整理不會又自動編譯、重跑它（多送了 " + thumbCompiles.length + " 次）");

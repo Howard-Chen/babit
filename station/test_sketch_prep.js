@@ -209,6 +209,25 @@ check("radioOf：這份程式會不會把無線編進韌體（編譯站用來分
   assert.strictEqual(radioOf(HEAD.replace("#define PANEL 8\n", "#define PANEL 8\n  #  define   WAND \"A1:B2:C3:D4:E5:F6\"\n")), true, "前面有空白也認得");
   assert.strictEqual(radioOf(HEAD + "// #define WAND \"\"\nvoid setup() {}\nvoid loop() {}\n"), false, "寫在註解裡的不算");
   assert.strictEqual(radioOf(HEAD + "int WANDS = 3;\n#define WANDER 1\n"), false, "名字只是開頭一樣的不算");
+  assert.strictEqual(radioOf(HEAD.replace("#define PANEL 8\n", "#define PANEL 8\n#define LINK \"wuxing\"\n") + "void setup() {}\nvoid loop() {}\n"), true, "寫了 #define LINK（燈板互傳）：有無線");
+  assert.strictEqual(radioOf(HEAD.replace("#define PANEL 8\n", "#define PANEL 8\n #define  LINK\n")), true, "只寫 #define LINK 也算");
+  assert.strictEqual(radioOf(HEAD + "/* #define LINK \"wuxing\" */\nvoid setup() {}\nvoid loop() {}\n"), false, "LINK 寫在註解裡的不算");
+  assert.strictEqual(radioOf(HEAD + "#define LINKS 3\nconst char* s = \"#define LINK\";\n"), false, "名字只是開頭一樣、或寫在字串裡的不算");
+});
+
+check("燈板互傳（#define LINK \"房間名\"）：寫的位置、房間名的格式、跟自己的變數撞名", () => {
+  const withLink = (v) => HEAD.replace("#define PANEL 8\n", "#define PANEL 8\n#define LINK" + (v === null ? "" : " " + v) + "\n");
+  const body = "void setup() { begin(); }\nvoid loop() { uint8_t b[4]; while (link.read(b, 4)) {} show(); }\n";
+  for (const ok of ['"wuxing"', '""', '"五行接力球"', '"room 2"', '"wuxing"   // 房間名', null])
+    assert.strictEqual(checkSketch(withLink(ok) + body), null, "正常的寫法：" + ok);
+  assert.match(checkSketch(OK + '#define LINK "wuxing"\n'), /^#define LINK 要寫在 #include "BatoPixel\.h" 的前面。$/);
+  for (const bad of ["wuxing", "1", '"wu"xing"', '"wu\\"xing"', "'w'"])
+    assert.match(checkSketch(withLink(bad) + body), /^第 3 行的 LINK 寫錯了：.*#define LINK "wuxing"/, "格式不對：" + bad);
+  // 寫了 LINK：link 是函式庫準備好的互傳，自己再宣告一個同名的全域變數會撞名
+  assert.match(checkSketch(withLink('"wuxing"') + "int link = 0;\n" + body), /^第 5 行宣告了叫 link 的變數：.*#define LINK.*link\.send/);
+  assert.strictEqual(checkSketch(withLink('"wuxing"') + "int linkCount = 0;\n" + body), null, "名字只是開頭一樣的不算");
+  // 沒寫 LINK：板子上 link 是系統已經用掉的名字（POSIX 的 link()），預覽編得過、板子編不過，先擋
+  assert.match(checkSketch(HEAD + "int link = 3;\nvoid setup() { begin(); }\nvoid loop() { dot(link, 0, RED); show(); }\n"), /^第 4 行宣告了叫 link 的變數：.*換一個名字/);
 });
 
 check("魔杖（#define WAND \"…\"）：寫的位置、編號的格式、跟自己的變數撞名", () => {

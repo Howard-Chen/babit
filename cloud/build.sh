@@ -31,4 +31,5 @@ if [ $pack = 1 ]; then
   exit 0
 fi
 docker build -f "$tmp/$name/cloud/Dockerfile" -t "babit-cloud:$short" "$tmp/$name"
-echo "建好了：babit-cloud:$short（雲端版 · $short）"
+docker build -f "$tmp/$name/cloud/oba/Dockerfile" -t "babit-oba:$short" "$tmp/$name"
+echo "建好了：babit-cloud:$short、babit-oba:$short（雲端版 · $short）"

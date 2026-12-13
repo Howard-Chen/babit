@@ -37,3 +37,19 @@ tools/
 cloud/.env
 # cloud/build.sh --pack 打包出來的檔案
 /babit-cloud-*.tar.gz
+
+# 歐巴助教的 SDK（cloud/oba 裡 npm ci 裝的；映像建的時候自己裝）
+cloud/oba/node_modules/
+
+# 無線上傳（試做）：要放進燈板的 Wi-Fi 名稱與密碼，只放在老師自己的電腦，不進版控
+dev/ota_wifi.json
+# 無線上傳的置物櫃（Cloudflare Worker）：本機測試用的代碼、wrangler 的暫存、npm 裝的套件
+cloud/ota-locker/.dev.vars
+cloud/ota-locker/.wrangler/
+cloud/ota-locker/node_modules/
+# 無線上傳（試做）：編譯站連置物櫃用的網址與代碼
+dev/ota.env
+# 歐巴助教的 Claude 金鑰（巴特自己貼，本機實測用；不進版控、AI 不讀）
+dev/oba.env
+# 無線上傳的代碼（學員的電腦：隨身碟安裝時複製進來，或在工具頁輸入；2026-12-09）
+/local/

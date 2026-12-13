@@ -14,15 +14,40 @@
 #ifdef WAND
 #define BP_WAND 1
 #endif
+// 燈板互傳（#define LINK "房間名"）：有寫才把無線（Wi-Fi、ESP-NOW）編進來，見下面「燈板互傳」
+#ifdef LINK
+#define BP_LINK 1
+#endif
+// 魔杖、互傳共用同一套無線：哪個有寫就打開（兩個都寫也只開一次）
+#if defined(BP_WAND) || defined(BP_LINK)
+#define BP_RADIO 1
+#endif
+// 無線上傳（試做）：編譯站「無線版開著」時在 sketch 資料夾多放一個 bp_ota_config.h（一行 #define BP_OTA_URL "https://…"），
+// 有這個檔才把 Wi-Fi、HTTPS、程式槽更新編進來（開機按住按鈕 1 進更新模式，見下面「無線上傳：更新模式」）；沒有＝跟以前一樣。
+// 網頁預覽沒有無線，不管有沒有這個檔都不編
+// 兩段式（2026-12-07 起，見 station/ota.js）：
+//   更新程式＝sketch 在 #include 前面寫 #define BP_OTA_UPDATER，資料夾也有 bp_ota_config.h：開機直接進更新模式（不用按按鈕）
+//   學員作品＝sketch 資料夾有 bp_ota_app.h（BP_OTA_APP）：不編 Wi-Fi，只有「開機按住按鈕 1 → 切到更新程式重開」那一小段
+//   只有 bp_ota_config.h、沒有 BP_OTA_UPDATER＝一段式（舊的編譯站），照舊
+#if !defined(__EMSCRIPTEN__) && __has_include("bp_ota_config.h")
+#define BP_OTA 1
+#elif !defined(__EMSCRIPTEN__) && __has_include("bp_ota_app.h")
+#define BP_OTA_APP 1
+#endif
+#if defined(BP_OTA_UPDATER) && !defined(BP_OTA) && !defined(__EMSCRIPTEN__)
+#error "更新程式（BP_OTA_UPDATER）的 sketch 資料夾要有 bp_ota_config.h（置物櫃的網址）"
+#endif
 // 學員的 PANEL、PORT、STRIP、WAND 是很通用的名字：引入系統與核心的標頭檔時先收起來，免得撞到裡面同名的東西
 #pragma push_macro("PANEL")
 #pragma push_macro("PORT")
 #pragma push_macro("STRIP")
 #pragma push_macro("WAND")
+#pragma push_macro("LINK")
 #undef PANEL
 #undef PORT
 #undef STRIP
 #undef WAND
+#undef LINK
 #include <math.h>
 #ifdef __EMSCRIPTEN__
 #include <stdint.h>
@@ -59,16 +84,39 @@
 #endif
 #include <ESP_I2S.h>
 #include <Wire.h>
-#ifdef BP_WAND
+#ifdef BP_RADIO
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_mac.h>
+#endif
+#ifdef BP_OTA
+#include "bp_ota_config.h"
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <NetworkClientSecure.h>
+#include <Update.h>
+#include <Preferences.h>
+#include <esp_ota_ops.h>
+#include <esp_mac.h>
+#include <esp_wifi.h>
+#include <mbedtls/sha256.h>
+#endif
+#ifdef BP_OTA_APP
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
 #endif
 #endif
+#pragma pop_macro("LINK")
 #pragma pop_macro("WAND")
 #pragma pop_macro("STRIP")
 #pragma pop_macro("PORT")
 #pragma pop_macro("PANEL")
+// 互傳的 link：板子上 Arduino.h 帶進來的 unistd.h 已經有一個 POSIX 的 link() 函式，同名的全域物件會撞名。
+// 系統的標頭檔都在上面引入完了，這裡把學員寫的 link 換成函式庫內部的 bp_link（見「燈板互傳」）
+#ifdef BP_LINK
+#define link bp_link
+#endif
 
 // ── 燈板：學員程式最前面的 #define PANEL 8 或 16 ─────────────────────────
 // 寫錯時也給 BP_W 一個值，錯誤訊息只會有這一行，不會連帶冒出一堆
@@ -163,7 +211,7 @@ static inline int bp_index(int x, int y) {
 // 一律擋下（兩端都擋，按 ▶ 就看得到）。開發者要測全亮時，直接改下面「燈條實際亮度」「電流估算」的數字。
 #if defined(BP_USB_MAX_BRI) || defined(BP_PD_MAX_BRI) || defined(BP_USB_MAX_MA) || defined(BP_PD_MAX_MA) || defined(BP_PD_DELAY_MS) || \
     defined(BP_MA_PER_COLOR) || defined(BP_MA_BASE) || defined(BP_STRIP_MA_PER_COLOR) || defined(BP_STRIP_MA_IDLE) || \
-    defined(BP_WAND_MA)
+    defined(BP_WAND_MA) || defined(BP_RADIO_MA)
 #error "電源上限（亮度與電流）是保護燈板和電腦的設定，程式裡不能改：請刪掉 #define BP_… 那一行"
 #endif
 
@@ -858,10 +906,13 @@ static BPBuzzer buzzer;
 //   #define WAND ""                      任何一支魔杖都算（自己在家測試）
 //   #define WAND "A1:B2:C3:D4:E5:F6"     只認這一支；幾支用逗號隔開（教室裡每個人只認自己的）
 // 魔杖的編號哪裡來：魔杖揮的時候板子會在序列埠印出它的編號（不在名單上的也印），工具頁開除錯模式就能複製。
-// 寫了 WAND 才打開無線：無線一開整台多吃電（見「電流估算」的 BP_WAND_MA）、韌體多約 550 KB（432 → 984 KB），沒用到的程式不受影響。
+// 寫了 WAND 才打開無線：無線一開整台多吃電（見「電流估算」的 BP_RADIO_MA）、韌體多約 550 KB（432 → 984 KB），沒用到的程式不受影響。
 // 「這個封包算不算一揮」兩端共用（bp_wand_accept），預覽沒有無線，測試經 bp_wand_feed（wrapper.cpp）餵假的封包核對。
+#ifdef BP_RADIO
+#define BP_RADIO_CHANNEL 1                 // 無線的頻道：魔杖固定在 1，互傳跟它一樣（同一份程式兩個都用時無線只開一次、只有一個頻道）
+#endif
 #ifdef BP_WAND
-#define BP_WAND_CHANNEL 1                  // 魔杖和燈板要在同一個頻道（魔杖那邊也是 1）
+#define BP_WAND_CHANNEL BP_RADIO_CHANNEL   // 魔杖和燈板要在同一個頻道（魔杖那邊也是 1）
 #define BP_WAND_MAGIC   0x444E5742u        // 封包開頭，記憶體裡是 B W N D
 #define BP_WAND_LIST    8                  // 名單最多幾支
 static const char bp_wand_txt[] = "" WAND; // 前面加 ""：只寫 #define WAND（沒有引號裡的東西）也編得過，當成任何魔杖都算
@@ -948,6 +999,146 @@ struct BPWand {
 static BPWand wand;
 #endif
 
+// ── 燈板互傳（#define LINK "房間名"）：燈板之間用 ESP-NOW 互相廣播一小包資料 ────────────────────
+// 2026-12-08 為 12/26 體驗會的遊戲（五行接力球）加的：一片 16×16 當主控板、學員每人一片 8×8，全場不靠現場的 Wi-Fi。
+//   #define LINK "wuxing"                    房間名：名字不同的燈板互相聽不到（隔壁教室、魔杖的封包都不會混進來）
+//   link.send(&pkt, sizeof(pkt))             廣播給同一個房間的所有燈板：一包 1–200 位元組，不重送、不確認；回傳有沒有送出去
+//   while (link.read(&pkt, sizeof(pkt))) {…} 上一格之後收到的，照收到的順序一包一包讀：回傳這一包有幾個位元組（讀完回 0）；
+//                                            比緩衝區長的只抄放得下的部分，比較短的後面補 0
+//   link.from()   剛讀的那一包是誰送的（那一片的 4 位數編號，0–9999）
+//   link.at()     剛讀的那一包是什麼時候收到的（跟 seconds() 同一個時鐘：在無線那邊收到的那一刻記下來，不是讀的時候）
+//   link.id()     自己這一片的 4 位數編號（跟無線上傳的配對碼同一個；預覽是 0）
+//   link.ready()  無線有沒有開成功（預覽一律 true）
+// 收件匣放 BP_LINK_BOX 包，滿了丟最舊的（序列埠會印一行）。自己送的自己收不到。
+// 封包格式（燈板之間的約定，改了要所有燈板一起換）：
+//   0–3 'BLNK'、4 版本（1）、5–8 房間名的 FNV-1a 32 位元雜湊（UTF-8 的位元組，小端序）、9–10 送的那一片的編號（小端序）、11– 資料
+// 「這一包收不收」（bp_link_accept）、組封包（bp_link_pack）、收件匣兩端共用；預覽沒有無線，測試經 bp_link_feed（wrapper.cpp）餵假的封包核對。
+#ifdef BP_LINK
+#define BP_LINK_MAGIC 0x4B4E4C42u          // 封包開頭，記憶體裡是 B L N K（魔杖是 B W N D）
+#define BP_LINK_VER   1
+#define BP_LINK_HEAD  11                   // 開頭幾個位元組
+#define BP_LINK_MAX   200                  // 一包資料最多幾個位元組（ESP-NOW 一包最多 250，扣掉開頭還有餘裕）
+#define BP_LINK_BOX   64                   // 收件匣放幾包（40 片同時報到＋主控板，留一點餘裕）
+static const char bp_link_txt[] = "" LINK; // 前面加 ""：只寫 #define LINK（沒有名字）也編得過，房間名是空的
+inline uint32_t bp_link_hash(const char* s) {
+  uint32_t h = 0x811C9DC5u;
+  for (; *s; s++) { h ^= (uint8_t)*s; h *= 0x01000193u; }
+  return h;
+}
+static const uint32_t bp_link_room = bp_link_hash(bp_link_txt);
+static bool bp_link_ok = false;            // 無線有沒有開成功（預覽一律 true）
+#ifdef __EMSCRIPTEN__
+static int bp_link_me = 0;                 // 自己的編號：預覽沒有晶片，是 0（測試經 bp_link_set_id 指定）
+#define BP_LINK_LOCK()   ((void)0)
+#define BP_LINK_UNLOCK() ((void)0)
+#else
+static int bp_link_me = -1;                // 自己的編號：-1＝還沒讀晶片的 MAC
+// 收件匣兩邊會碰：無線那邊的工作放進去、主程式拿出來。一次只抄一包（最多 200 位元組，約 1 微秒），用自旋鎖
+static portMUX_TYPE bp_link_mux = portMUX_INITIALIZER_UNLOCKED;
+#define BP_LINK_LOCK()   portENTER_CRITICAL(&bp_link_mux)
+#define BP_LINK_UNLOCK() portEXIT_CRITICAL(&bp_link_mux)
+#endif
+struct BPLinkMsg { uint32_t ms; uint16_t from; uint8_t len; uint8_t data[BP_LINK_MAX]; };
+static BPLinkMsg bp_link_box[BP_LINK_BOX];
+// 收件匣用一直往上加的號碼：wr＝收過幾包、rd＝讀過（或丟掉）幾包、lim＝這一格開始時收過幾包（這一格最多讀到這裡）
+static volatile uint32_t bp_link_wr = 0, bp_link_rd = 0, bp_link_drop = 0;
+static uint32_t bp_link_lim = 0;
+static uint32_t bp_link_last_ms = 0;       // 剛讀的那一包：什麼時候收到、誰送的
+static int      bp_link_last_from = 0;
+
+// 組一包要送出去的封包：data 的 len 個位元組，回傳整包幾個位元組；len 不在 1–200 回 0（不送）
+inline int bp_link_pack(uint8_t* out, const void* data, int len, int from) {
+  if (!data || len < 1 || len > BP_LINK_MAX) return 0;
+  const uint32_t mg = BP_LINK_MAGIC, rm = bp_link_room;
+  out[0] = (uint8_t)mg; out[1] = (uint8_t)(mg >> 8); out[2] = (uint8_t)(mg >> 16); out[3] = (uint8_t)(mg >> 24);
+  out[4] = BP_LINK_VER;
+  out[5] = (uint8_t)rm; out[6] = (uint8_t)(rm >> 8); out[7] = (uint8_t)(rm >> 16); out[8] = (uint8_t)(rm >> 24);
+  out[9] = (uint8_t)from; out[10] = (uint8_t)(from >> 8);
+  const uint8_t* d = (const uint8_t*)data;
+  for (int i = 0; i < len; i++) out[BP_LINK_HEAD + i] = d[i];
+  return BP_LINK_HEAD + len;
+}
+// 收到一個 ESP-NOW 封包（板子在無線那邊的工作裡叫，nowMs＝收到那一刻的 millis()）：
+// 回傳 0＝不是互傳的封包（魔杖的、別人的裝置、版本不同、壞掉的）、1＝收進收件匣、2＝別的房間、3＝太長（超過 200 位元組）
+inline int bp_link_accept(const uint8_t* d, int len, uint32_t nowMs) {
+  if (!d || len < BP_LINK_HEAD + 1) return 0;
+  const uint32_t mg = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 24);
+  if (mg != BP_LINK_MAGIC || d[4] != BP_LINK_VER) return 0;
+  const uint32_t rm = (uint32_t)d[5] | ((uint32_t)d[6] << 8) | ((uint32_t)d[7] << 16) | ((uint32_t)d[8] << 24);
+  if (rm != bp_link_room) return 2;
+  const int n = len - BP_LINK_HEAD;
+  if (n > BP_LINK_MAX) return 3;
+  BP_LINK_LOCK();
+  if (bp_link_wr - bp_link_rd >= BP_LINK_BOX) { bp_link_rd = bp_link_rd + 1; bp_link_drop = bp_link_drop + 1; }   // 滿了：丟最舊的
+  BPLinkMsg& m = bp_link_box[bp_link_wr % BP_LINK_BOX];
+  m.ms = nowMs;
+  m.from = (uint16_t)(d[9] | (d[10] << 8));
+  m.len = (uint8_t)n;
+  for (int i = 0; i < n; i++) m.data[i] = d[BP_LINK_HEAD + i];
+  bp_link_wr = bp_link_wr + 1;
+  BP_LINK_UNLOCK();
+  return 1;
+}
+// 每格畫面一次（板子在 show() 之後、預覽在每格 loop() 之前）：這一格讀得到的就是到現在收到的。
+// 一格裡讀的時候又收到的，留到下一格（while (link.read()) 一定停得下來）
+inline void bp_link_poll() {
+  BP_LINK_LOCK();
+  bp_link_lim = bp_link_wr;
+  BP_LINK_UNLOCK();
+}
+// 讀一包：抄到 buf（最多 cap 個位元組，比較短的後面補 0），回傳這一包真正有幾個位元組；這一格沒有了回 0
+inline int bp_link_read(void* buf, int cap) {
+  int n = 0;
+  uint8_t* out = (uint8_t*)buf;
+  if (!out || cap < 0) cap = 0;
+  BP_LINK_LOCK();
+  if ((int32_t)(bp_link_lim - bp_link_rd) > 0) {
+    const BPLinkMsg& m = bp_link_box[bp_link_rd % BP_LINK_BOX];
+    n = m.len;
+    for (int i = 0; i < cap; i++) out[i] = i < n ? m.data[i] : 0;
+    bp_link_last_ms = m.ms;
+    bp_link_last_from = m.from;
+    bp_link_rd = bp_link_rd + 1;
+  }
+  BP_LINK_UNLOCK();
+  return n;
+}
+inline int  bp_link_id();                                // 自己的編號（板子讀晶片的 MAC，見下面板子版）
+inline bool bp_link_out(const uint8_t* pkt, int n);      // 把組好的封包廣播出去（板子：ESP-NOW；預覽：記下來給測試看）
+
+// 學員用的 API
+struct BPLink {
+  bool  send(const void* data, int len) const {            // 廣播一包（1–200 位元組）；回傳有沒有送出去（不代表別人收到）
+    uint8_t pkt[BP_LINK_HEAD + BP_LINK_MAX];
+    const int n = bp_link_pack(pkt, data, len, bp_link_id());
+    return n > 0 && bp_link_out(pkt, n);
+  }
+  int   read(void* buf, int cap) const { BP_SENSE_READ(); return bp_link_read(buf, cap); }   // 讀下一包，回傳長度（沒有了回 0）
+  int   from() const { return bp_link_last_from; }        // 剛讀的那一包是誰送的（4 位數編號）
+  float at() const { return bp_link_last_ms / 1000.0f; }  // 剛讀的那一包收到的時間（跟 seconds() 同一個時鐘）
+  int   id() const { return bp_link_id(); }               // 自己這一片的 4 位數編號
+  bool  ready() const { return bp_link_ok; }              // 無線有沒有開成功（預覽一律 true）
+};
+static BPLink bp_link;                     // 學員寫 link（檔案開頭把 link 換成 bp_link）
+#endif
+
+#ifdef BP_RADIO
+// 收到一個 ESP-NOW 封包，交給互傳、魔杖各自判斷（板子的接收函式、預覽的測試入口都走這裡）。
+// 回傳互傳那邊的判斷（bp_link_accept）；*wandRes＝魔杖那邊的判斷（bp_wand_accept），沒有魔杖或封包已經是互傳的就是 0
+inline int bp_radio_take(const uint8_t* mac, const uint8_t* data, int len, uint32_t nowMs, int* wandRes) {
+  int r = 0;
+  if (wandRes) *wandRes = 0;
+#ifdef BP_LINK
+  r = bp_link_accept(data, len, nowMs);
+#endif
+#ifdef BP_WAND
+  if (r == 0 && wandRes) *wandRes = bp_wand_accept(mac, data, len, nowMs);
+#endif
+  (void)mac;
+  return r;
+}
+#endif
+
 // 亮度 0–1：板子上再乘上當下電源的亮度上限（接電腦 20、PD 160，見板子版的「電源與限流」），調到 1 也安全。
 // 沒呼叫就是 BP_BRIGHTNESS_PCT（60%，跟以前固定的亮度一樣）。預覽把這個預設值當成原本的亮度，調低才變暗。
 #ifndef BP_BRIGHTNESS_PCT
@@ -1000,15 +1191,17 @@ inline int bp_led_bri(float k, bool pd) {
 #undef BP_STRIP_MA_IDLE
 #define BP_STRIP_MA_PER_COLOR 13.5f     // 燈條每顆每色全亮的電流（mA）
 #define BP_STRIP_MA_IDLE      1.0f      // 燈條每顆全滅時的待機電流（mA）
-// 魔杖（#define WAND）要一直開著無線接收，整台多吃的電流也算進底數。
-// ⚠️ 70 mA 還沒有實測（2026-11-30）：ESP32-S3 接收時整顆約 95 mA、平常約 40 mA，差距抓高一點。實機用電流表量有寫 WAND、沒寫 WAND 全滅時各多少再改
+// 魔杖（#define WAND）、燈板互傳（#define LINK）要一直開著無線接收，整台多吃的電流也算進底數；兩個都寫也只算一次（無線只開一次）。
+// ⚠️ 70 mA 還沒有實測（2026-11-30）：ESP32-S3 接收時整顆約 95 mA、平常約 40 mA，差距抓高一點。實機用電流表量有寫 WAND、沒寫 WAND 全滅時各多少再改。
+//    互傳還會送：一次送出約 0.5 毫秒、送的時候多約 200 mA，每秒送 10 包平均多約 1 mA，在抓高的那一側裡面，不另外加
 #undef BP_WAND_MA
-#ifdef BP_WAND
-#define BP_WAND_MA 70.0f
+#undef BP_RADIO_MA
+#ifdef BP_RADIO
+#define BP_RADIO_MA 70.0f
 #else
-#define BP_WAND_MA 0.0f
+#define BP_RADIO_MA 0.0f
 #endif
-#define BP_MA_BASE_ALL  (BP_MA_BASE + BP_STRIP_N * BP_STRIP_MA_IDLE + BP_WAND_MA)   // 全滅時整台的電流，含燈條待機、無線（都沒有就是 BP_MA_BASE）
+#define BP_MA_BASE_ALL  (BP_MA_BASE + BP_STRIP_N * BP_STRIP_MA_IDLE + BP_RADIO_MA)   // 全滅時整台的電流，含燈條待機、無線（都沒有就是 BP_MA_BASE）
 inline float bp_est_ma(float sum, int bri) { return sum / 255.0f * BP_MA_PER_COLOR * bri / 255.0f + BP_MA_BASE_ALL; }
 // 燈條亮的部分：sum＝燈條所有燈的 r＋g＋b，bri＝燈條亮度（0–255）
 inline float bp_strip_ma(float sum, int bri) { return sum / 255.0f * BP_STRIP_MA_PER_COLOR * bri / 255.0f; }
@@ -1033,6 +1226,561 @@ inline void bp_strip_bytes(Color c, float k, int bri, int order, uint8_t out[3])
 // 燈條亮度 0–1：strip.brightness() 設的；沒設定就是預設亮度（跟燈板的預設一樣）
 #ifdef STRIP
 inline float bp_strip_bright() { return bp_sbright < 0.0f ? BP_BRIGHTNESS_PCT / 100.0f : bp_sbright; }
+#endif
+
+// ── 晶片編號（4 位數）：無線上傳的配對碼、燈板互傳的 link.id() 都用這一個 ─────────────────
+// 配對碼＝CRC32（跟 zlib 同一種）算晶片 MAC 的 6 個位元組（照 esptool 印出來的順序）% 10000，不足 4 位前面補 0。
+// 放在無線上傳的區塊外面：沒開無線上傳的程式（互傳）也用得到；static inline 沒用到就不會編進韌體
+static inline uint32_t bp_ota_crc32(const uint8_t* p, int n) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (int i = 0; i < n; i++) {
+    c ^= p[i];
+    for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+  }
+  return ~c;
+}
+static inline uint32_t bp_ota_pair_num(const uint8_t mac[6]) { return bp_ota_crc32(mac, 6) % 10000u; }
+static inline void bp_ota_pair_code(const uint8_t mac[6], char out[5]) {
+  uint32_t v = bp_ota_pair_num(mac);
+  for (int i = 3; i >= 0; i--) { out[i] = (char)('0' + v % 10u); v /= 10u; }
+  out[4] = 0;
+}
+
+// ── 無線上傳（試做）：兩端共用的純函式 ─────────────────────────────────────
+// 編譯站在 sketch 資料夾多放 bp_ota_config.h（BP_OTA）才有更新模式，見板子版的「無線上傳：更新模式」；約定在 docs/ota-mvp-contract.md。
+// 畫面、配對碼、序列埠收到的 Wi-Fi 設定、置物櫃回應的解讀寫成純函式：板子用，preview/test_ota.js 經 ota_harness.cpp（BP_OTA_TEST）
+// 在 node 裡逐項核對。學員的預覽兩個都沒定義，不會編進來。
+#if defined(BP_OTA) || defined(BP_OTA_TEST)
+#include <string.h>
+#define BP_OTA_MAX_NETS 10                // 燈板最多存幾組 Wi-Fi
+#define BP_OTA_MAX_BIN  2000000u          // 置物櫃收的韌體最大幾個位元組
+// 狀態：前七個是最下面一列的燈號（約定的燈號表）；FAILED、DONE 只用在回報置物櫃
+#define BP_OTA_SCANNING    0              // 藍點來回：在找 Wi-Fi
+#define BP_OTA_CONNECTING  1              // 藍色整排閃：找到了，正在連
+#define BP_OTA_WAITING     2              // 綠色整排：連上了，等新程式
+#define BP_OTA_DOWNLOADING 3              // 綠色由左填到右：正在下載
+#define BP_OTA_NO_WIFI     4              // 紅點來回：附近找不到存好的 Wi-Fi（一組都沒存也是）
+#define BP_OTA_BAD_PASS    5              // 紅色整排閃：密碼不對
+#define BP_OTA_NO_CLOUD    6              // 紅色左右兩段輪流閃：Wi-Fi 連上了但連不上置物櫃（下載失敗也短暫顯示這個）
+#define BP_OTA_FAILED      7
+#define BP_OTA_DONE        8
+#define BP_OTA_STEP_MS   100              // 8×8 跑馬燈每格多久（約定）
+#define BP_OTA_DOT_MS     80              // 點來回每走一格多久
+#define BP_OTA_BLINK_MS  400              // 整排閃、左右輪流閃：亮多久、暗多久
+struct BPOtaNet  { char ssid[33]; char pass[65]; };     // NVS 裡也是照這個樣子整塊存（見 bp_ota_save）
+struct BPOtaMeta { bool ready; uint32_t seq; uint32_t size; char sha256[65]; };
+
+// 5×7 數字：每個數字 5 欄，每欄一個位元組，第 r 位＝第 r 列（最上面是 0）。字型跟巴特看過的跑馬燈模擬圖一樣
+// （docs/mockups/online-revamp-20261206/w_pairing_code_marquee_on_8x8_panel.html）
+static const uint8_t BP_OTA_FONT[10][5] = {
+  {0x3E, 0x51, 0x49, 0x45, 0x3E},
+  {0x00, 0x42, 0x7F, 0x40, 0x00},
+  {0x42, 0x61, 0x51, 0x49, 0x46},
+  {0x21, 0x41, 0x45, 0x4B, 0x31},
+  {0x18, 0x14, 0x12, 0x7F, 0x10},
+  {0x27, 0x45, 0x45, 0x45, 0x39},
+  {0x3C, 0x4A, 0x49, 0x49, 0x30},
+  {0x01, 0x71, 0x09, 0x05, 0x03},
+  {0x36, 0x49, 0x49, 0x49, 0x36},
+  {0x06, 0x49, 0x49, 0x29, 0x1E},
+};
+static inline uint8_t bp_ota_glyph(char d, int cx) { return d >= '0' && d <= '9' && cx >= 0 && cx < 5 ? BP_OTA_FONT[d - '0'][cx] : 0; }
+// 顏色都用全亮：整塊調暗是更新模式把亮度（brightness）調低做的，畫面照樣經過 bp_show 的亮度上限與限流
+static const Color BP_OTA_DIGIT = {255, 255, 255};
+static inline void bp_ota_digit(int x0, int y0, char d) {
+  for (int cx = 0; cx < 5; cx++) {
+    const uint8_t m = bp_ota_glyph(d, cx);
+    for (int r = 0; r < 7; r++)
+      if ((m >> r) & 1) {
+        const int x = x0 + cx, y = y0 + r;
+        if (x >= 0 && x < BP_W && y >= 0 && y < BP_H - 1) bp_fb[y * BP_W + x] = BP_OTA_DIGIT;
+      }
+  }
+}
+
+// 更新模式的一格畫面：上面是配對碼，最下面一列是狀態。ms＝進更新模式後過了多久，pct＝下載了幾 %
+//   8×8：跑馬燈。整條 30 格＝每個數字 5 格寬＋1 格間隔、四個數字後面再空 6 格；每 100 毫秒往左移一格，數字在最上面 7 列
+//   16×16：四個數字排兩列（上面兩個、下面兩個），不動
+static inline void bp_ota_draw(int state, uint32_t ms, int pct, const char* code) {
+  char c[4] = {' ', ' ', ' ', ' '};
+  for (int i = 0; i < 4 && code && code[i]; i++) c[i] = code[i];
+  for (int i = 0; i < BP_N; i++) bp_fb[i] = BLACK;
+#if BP_W == 16
+  bp_ota_digit(2, 0, c[0]); bp_ota_digit(9, 0, c[1]);
+  bp_ota_digit(2, 8, c[2]); bp_ota_digit(9, 8, c[3]);
+#else
+  const int off = (int)((ms / BP_OTA_STEP_MS) % 30u);
+  for (int x = 0; x < BP_W; x++) {
+    const int t = (off + x) % 30, d = t / 6, cx = t % 6;
+    if (d < 4 && cx < 5) {
+      const uint8_t m = bp_ota_glyph(c[d], cx);
+      for (int r = 0; r < 7; r++) if ((m >> r) & 1) bp_fb[r * BP_W + x] = BP_OTA_DIGIT;
+    }
+  }
+#endif
+  Color* row = &bp_fb[(BP_H - 1) * BP_W];
+  const bool on = (ms / BP_OTA_BLINK_MS) % 2u == 0;
+  switch (state) {
+    case BP_OTA_SCANNING:
+    case BP_OTA_NO_WIFI: {                       // 一顆點來回：0 → 最右邊 → 0
+      const int period = 2 * (BP_W - 1), p = (int)((ms / BP_OTA_DOT_MS) % (uint32_t)period);
+      row[p < BP_W ? p : period - p] = state == BP_OTA_SCANNING ? BLUE : RED;
+      break;
+    }
+    case BP_OTA_CONNECTING:
+    case BP_OTA_BAD_PASS:
+      if (on) for (int x = 0; x < BP_W; x++) row[x] = state == BP_OTA_CONNECTING ? BLUE : RED;
+      break;
+    case BP_OTA_WAITING:
+      for (int x = 0; x < BP_W; x++) row[x] = GREEN;
+      break;
+    case BP_OTA_DOWNLOADING: {                   // 由左填到右；還沒滿的那一格照比例亮一點
+      const int p = pct < 0 ? 0 : (pct > 100 ? 100 : pct), units = p * BP_W, full = units / 100, part = units % 100;
+      for (int x = 0; x < full; x++) row[x] = GREEN;
+      if (full < BP_W && part > 0) row[full] = dim(GREEN, part / 100.0f);
+      break;
+    }
+    default:                                     // NO_CLOUD（和下載失敗）：左半、右半輪流亮
+      for (int x = 0; x < BP_W; x++) row[x] = (x < BP_W / 2) == on ? RED : BLACK;
+      break;
+  }
+}
+
+// ── 讀 JSON 的小工具（只認這裡用得到的：物件、陣列、字串、數字、true／false／null）──────────
+static inline const char* bp_js_ws(const char* p) {
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+  return p;
+}
+static inline int bp_js_hex4(const char* p) {
+  int v = 0;
+  for (int i = 0; i < 4; i++) {
+    const char c = p[i];
+    const int h = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+    if (h < 0) return -1;
+    v = v * 16 + h;
+  }
+  return v;
+}
+static inline void bp_js_put(char* out, int cap, int* n, char c) { if (out && *n < cap - 1) out[*n] = c; (*n)++; }
+// 讀一個字串（p 指著開頭的引號）：UTF-8 寫進 out（最多 cap-1 個位元組，放不下就截掉），*len＝原本有幾個位元組（呼叫的人用它檢查長度）。
+// 回傳結尾引號後面的位置；格式不對回 0。out 可以是 0（只跳過）
+static inline const char* bp_js_str(const char* p, char* out, int cap, int* len) {
+  if (*p != '"') return 0;
+  p++;
+  int n = 0;
+  while (*p && *p != '"') {
+    const unsigned char c = (unsigned char)*p++;
+    if (c < 0x20) return 0;
+    if (c != '\\') { bp_js_put(out, cap, &n, (char)c); continue; }
+    const char e = *p++;
+    switch (e) {
+      case '"': case '\\': case '/': bp_js_put(out, cap, &n, e); break;
+      case 'b': bp_js_put(out, cap, &n, '\b'); break;
+      case 'f': bp_js_put(out, cap, &n, '\f'); break;
+      case 'n': bp_js_put(out, cap, &n, '\n'); break;
+      case 'r': bp_js_put(out, cap, &n, '\r'); break;
+      case 't': bp_js_put(out, cap, &n, '\t'); break;
+      case 'u': {                                // Python 的 json.dumps 預設把中文寫成 \uXXXX；表情符號是成對的兩個
+        long u = bp_js_hex4(p);
+        if (u < 0) return 0;
+        p += 4;
+        if (u >= 0xD800 && u < 0xDC00) {
+          if (p[0] != '\\' || p[1] != 'u') return 0;
+          const int lo = bp_js_hex4(p + 2);
+          if (lo < 0xDC00 || lo > 0xDFFF) return 0;
+          p += 6;
+          u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+        } else if (u >= 0xDC00 && u < 0xE000) return 0;
+        if (u < 0x80) bp_js_put(out, cap, &n, (char)u);
+        else if (u < 0x800) { bp_js_put(out, cap, &n, (char)(0xC0 | (u >> 6))); bp_js_put(out, cap, &n, (char)(0x80 | (u & 0x3F))); }
+        else if (u < 0x10000) {
+          bp_js_put(out, cap, &n, (char)(0xE0 | (u >> 12)));
+          bp_js_put(out, cap, &n, (char)(0x80 | ((u >> 6) & 0x3F)));
+          bp_js_put(out, cap, &n, (char)(0x80 | (u & 0x3F)));
+        } else {
+          bp_js_put(out, cap, &n, (char)(0xF0 | (u >> 18)));
+          bp_js_put(out, cap, &n, (char)(0x80 | ((u >> 12) & 0x3F)));
+          bp_js_put(out, cap, &n, (char)(0x80 | ((u >> 6) & 0x3F)));
+          bp_js_put(out, cap, &n, (char)(0x80 | (u & 0x3F)));
+        }
+        break;
+      }
+      default: return 0;
+    }
+  }
+  if (*p != '"') return 0;
+  if (out && cap > 0) out[n < cap ? n : cap - 1] = 0;
+  *len = n;
+  return p + 1;
+}
+// 跳過一個值（不管是什麼）；格式不對回 0。巢狀太深也當成不對（序列埠來的東西，不讓它把堆疊用光）
+static inline const char* bp_js_skip(const char* p, int depth = 0) {
+  p = bp_js_ws(p);
+  if (*p == '"') { int l; return bp_js_str(p, 0, 0, &l); }
+  if (*p == '{' || *p == '[') {
+    if (depth > 8) return 0;
+    const bool obj = *p == '{';
+    const char close = obj ? '}' : ']';
+    p = bp_js_ws(p + 1);
+    if (*p == close) return p + 1;
+    for (;;) {
+      if (obj) {
+        int l;
+        p = bp_js_str(p, 0, 0, &l);
+        if (!p) return 0;
+        p = bp_js_ws(p);
+        if (*p != ':') return 0;
+        p++;
+      }
+      p = bp_js_skip(p, depth + 1);
+      if (!p) return 0;
+      p = bp_js_ws(p);
+      if (*p == ',') { p = bp_js_ws(p + 1); continue; }
+      if (*p == close) return p + 1;
+      return 0;
+    }
+  }
+  const char* s = p;
+  while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'z') || *p == '-' || *p == '+' || *p == '.' || *p == 'E') p++;
+  return p == s ? 0 : p;
+}
+// 非負整數（最多到 4294967295）；不是的話回 0
+static inline const char* bp_js_uint(const char* p, uint32_t* v) {
+  uint64_t x = 0;
+  const char* s = p;
+  while (*p >= '0' && *p <= '9') { x = x * 10 + (uint64_t)(*p - '0'); if (x > 0xFFFFFFFFull) return 0; p++; }
+  if (p == s || *p == '.' || *p == 'e' || *p == 'E') return 0;
+  *v = (uint32_t)x;
+  return p;
+}
+
+// 序列埠收到的「BPWIFI <JSON>」的 JSON：{"networks":[{"ssid":"…","pass":"…"}, …]}（老師電腦上 dev/ota_wifi.json 的內容）。
+// 整份換掉存好的（不是加進去）：老師的檔案就是完整的清單，打錯的密碼才不會一直留著。回傳幾組；不收回負的（bp_ota_wifi_err 說原因）
+static inline int bp_ota_parse_wifi(const char* s, BPOtaNet* nets, int max) {
+  const char* p = bp_js_ws(s);
+  if (*p != '{') return -1;
+  p = bp_js_ws(p + 1);
+  int count = -1;
+  if (*p == '}') return -2;
+  for (;;) {
+    char key[12];
+    int kl;
+    p = bp_js_str(p, key, sizeof(key), &kl);
+    if (!p) return -1;
+    p = bp_js_ws(p);
+    if (*p != ':') return -1;
+    p = bp_js_ws(p + 1);
+    if (kl == 8 && strcmp(key, "networks") == 0) {
+      if (*p != '[') return -1;
+      p = bp_js_ws(p + 1);
+      count = 0;
+      if (*p == ']') p++;
+      else for (;;) {
+        if (count >= max) return -4;
+        BPOtaNet* n = &nets[count];
+        n->ssid[0] = n->pass[0] = 0;
+        bool hasSsid = false;
+        if (*p != '{') return -1;
+        p = bp_js_ws(p + 1);
+        if (*p != '}') for (;;) {
+          char k[8];
+          int l;
+          p = bp_js_str(p, k, sizeof(k), &l);
+          if (!p) return -1;
+          p = bp_js_ws(p);
+          if (*p != ':') return -1;
+          p = bp_js_ws(p + 1);
+          if (l == 4 && (strcmp(k, "ssid") == 0 || strcmp(k, "pass") == 0)) {
+            const bool isSsid = k[0] == 's';
+            if (*p != '"') return -7;
+            int vl;
+            p = bp_js_str(p, isSsid ? n->ssid : n->pass, isSsid ? 33 : 65, &vl);
+            if (!p) return -1;
+            if (isSsid && (vl < 1 || vl > 32)) return -5;
+            if (!isSsid && (vl > 63 || (vl > 0 && vl < 8))) return -6;
+            if (isSsid) hasSsid = true;
+          } else {
+            p = bp_js_skip(p);
+            if (!p) return -1;
+          }
+          p = bp_js_ws(p);
+          if (*p == ',') { p = bp_js_ws(p + 1); continue; }
+          if (*p == '}') break;
+          return -1;
+        }
+        p++;
+        if (!hasSsid) return -5;
+        count++;
+        p = bp_js_ws(p);
+        if (*p == ',') { p = bp_js_ws(p + 1); continue; }
+        if (*p == ']') { p++; break; }
+        return -1;
+      }
+    } else {
+      p = bp_js_skip(p);
+      if (!p) return -1;
+    }
+    p = bp_js_ws(p);
+    if (*p == ',') { p = bp_js_ws(p + 1); continue; }
+    if (*p == '}') { p++; break; }
+    return -1;
+  }
+  if (*bp_js_ws(p)) return -1;
+  if (count < 0) return -2;
+  if (count == 0) return -3;
+  return count;
+}
+static inline const char* bp_ota_wifi_err(int code) {
+  switch (code) {
+    case -2: return "沒有 networks";
+    case -3: return "networks 裡一組都沒有";
+    case -4: return "最多 10 組";
+    case -5: return "Wi-Fi 名稱要 1 到 32 個位元組";
+    case -6: return "密碼要 8 到 63 個字（沒有密碼的網路留空）";
+    case -7: return "名稱和密碼要用引號包起來";
+    default: return "JSON 看不懂";
+  }
+}
+
+// ── 序列埠的 Wi-Fi 指令（2026-12-08 起，工具頁的「Wi-Fi 設定」用；燈板在更新模式才收）──
+//   BPWIFI <JSON>    整份換掉（老師電腦上的 dev/ota_wifi.py 在用）               → BPWIFI OK <幾組>
+//   BPWIFI+ <JSON>   加進去：同名的換密碼（位置不變）、新的照順序加在後面；
+//                    加完超過 10 組整個不收（原本的不動）                         → BPWIFI OK <總共幾組>
+//   BPWIFI?          問燈板裡存了哪幾組：只回名稱，不回密碼                       → BPWIFI LIST ["名稱", …]
+//   BPWIFI-          全部清掉                                                     → BPWIFI OK 0
+//   不收的一律回 BPWIFI ERR <原因>。密碼不回顯、不印在任何一行
+#define BP_OTA_REPLY_MAX 2112             // 回答一行最長：BPWIFI LIST 十組名稱（每個 32 位元組，都是要跳脫的字也放得下）
+
+// 把 add 的 m 組加進 nets（目前 *n 組）。回傳加完的總數；加完會超過 max 回 -4，nets、*n 都不動
+static inline int bp_ota_merge_wifi(BPOtaNet* nets, int* n, const BPOtaNet* add, int m, int max) {
+  int total = *n;
+  for (int j = 0; j < m; j++) {
+    bool dup = false;
+    for (int i = 0; i < *n && !dup; i++) dup = strcmp(nets[i].ssid, add[j].ssid) == 0;
+    for (int k = 0; k < j && !dup; k++) dup = strcmp(add[k].ssid, add[j].ssid) == 0;
+    if (!dup) total++;
+  }
+  if (total > max) return -4;
+  for (int j = 0; j < m; j++) {
+    int at = -1;
+    for (int i = 0; i < *n && at < 0; i++) if (strcmp(nets[i].ssid, add[j].ssid) == 0) at = i;
+    if (at < 0) { at = (*n)++; memset(&nets[at], 0, sizeof(BPOtaNet)); memcpy(nets[at].ssid, add[j].ssid, sizeof(nets[at].ssid)); }
+    memset(nets[at].pass, 0, sizeof(nets[at].pass));
+    memcpy(nets[at].pass, add[j].pass, sizeof(nets[at].pass));
+  }
+  return *n;
+}
+
+// 名稱清單寫成 JSON 陣列 ["a","b"]（引號、反斜線、控制字元跳脫；中文照 UTF-8 原樣）。回傳長度；放不下回 -1
+static inline int bp_ota_list_json(const BPOtaNet* nets, int n, char* out, int cap) {
+  int k = 0;
+  auto put = [&](char c) -> bool { if (k >= cap - 1) return false; out[k++] = c; return true; };
+  if (!put('[')) return -1;
+  for (int i = 0; i < n; i++) {
+    if (i && !put(',')) return -1;
+    if (!put('"')) return -1;
+    for (const char* q = nets[i].ssid; *q && q < nets[i].ssid + sizeof(nets[i].ssid); q++) {
+      const unsigned char c = (unsigned char)*q;
+      if (c == '"' || c == '\\') { if (!put('\\') || !put((char)c)) return -1; }
+      else if (c < 0x20) {
+        static const char hx[] = "0123456789abcdef";      // 不能叫 HEX：Arduino 的 Print.h 把它定義成 16
+        if (!put('\\') || !put('u') || !put('0') || !put('0') || !put(hx[c >> 4]) || !put(hx[c & 15])) return -1;
+      } else if (!put((char)c)) return -1;
+    }
+    if (!put('"')) return -1;
+  }
+  if (!put(']')) return -1;
+  out[k] = 0;
+  return k;
+}
+
+// 一行序列埠的字 → 要回什麼（reply）、要不要存。nets／*n 是燈板裡現在存的（成功時改成新的）。
+// 回傳 0＝不是 Wi-Fi 指令（不理、不回答）；1＝只回答（問名稱、不收）；2＝清單換了，存好再回 reply
+static inline int bp_ota_wifi_cmd(const char* line, BPOtaNet* nets, int* n, char* reply, int cap) {
+  static BPOtaNet got[BP_OTA_MAX_NETS];      // 解讀出來的那幾組（含密碼）：用完清掉
+  reply[0] = 0;
+  int ret = 0;
+  if (strncmp(line, "BPWIFI+ ", 8) == 0 || strncmp(line, "BPWIFI ", 7) == 0) {
+    const bool add = line[6] == '+';
+    const int r = bp_ota_parse_wifi(line + (add ? 8 : 7), got, BP_OTA_MAX_NETS);
+    ret = 1;
+    if (r < 0) snprintf(reply, cap, "BPWIFI ERR %s", bp_ota_wifi_err(r));
+    else if (!add) {
+      memset(nets, 0, sizeof(BPOtaNet) * BP_OTA_MAX_NETS);
+      memcpy(nets, got, sizeof(BPOtaNet) * r);
+      *n = r;
+      snprintf(reply, cap, "BPWIFI OK %d", r);
+      ret = 2;
+    } else if (bp_ota_merge_wifi(nets, n, got, r, BP_OTA_MAX_NETS) < 0)
+      snprintf(reply, cap, "BPWIFI ERR 最多 %d 組：燈板裡已經有 %d 組，先清掉一些再加", BP_OTA_MAX_NETS, *n);
+    else { snprintf(reply, cap, "BPWIFI OK %d", *n); ret = 2; }
+    memset(got, 0, sizeof(got));
+    return ret;
+  }
+  // 沒有內容的指令：後面多的空白不管
+  int len = (int)strlen(line);
+  while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '	')) len--;
+  if (len != 7 || strncmp(line, "BPWIFI", 6) != 0) return 0;
+  if (line[6] == '?') {
+    const int head = snprintf(reply, cap, "BPWIFI LIST ");
+    if (bp_ota_list_json(nets, *n, reply + head, cap - head) < 0) snprintf(reply, cap, "BPWIFI ERR 名稱太長，回答放不下");
+    return 1;
+  }
+  if (line[6] == '-') {
+    memset(nets, 0, sizeof(BPOtaNet) * BP_OTA_MAX_NETS);
+    *n = 0;
+    snprintf(reply, cap, "BPWIFI OK 0");
+    return 2;
+  }
+  return 0;
+}
+
+// ── 配對碼可以改（2026-12-09 巴特定）──
+// 預設照舊用晶片序號算（bp_ota_pair_code，不用事先設定）；備案是替單一塊燈板改成指定的 4 位數，範圍跟序號算的一樣（0000–9999）。
+// 改過的存在 NVS（bpwifi 命名空間的 pair 鍵，跟 Wi-Fi 同一個地方）：作品上傳（USB、無線）不會動到，清掉 Wi-Fi（BPWIFI-）也不會清掉。
+// 課前老師用工具頁的「Wi-Fi 設定」接每一塊時，工具讀配對碼與晶片序號的雜湊，檢查這一批有沒有同號；更新程式問置物櫃時也帶這個雜湊（撞號偵測）。
+// 晶片序號的雜湊：FNV-1a（32 位元）算 "babit"＋MAC 6 個位元組，寫成 8 個小寫 16 進位字。只拿來分辨是不是同一塊燈板，不送完整的 MAC
+static inline void bp_ota_chip_hash(const uint8_t mac[6], char out[9]) {
+  uint32_t h = 2166136261u;
+  for (const char* q = "babit"; *q; q++) { h ^= (uint8_t)*q; h *= 16777619u; }
+  for (int i = 0; i < 6; i++) { h ^= mac[i]; h *= 16777619u; }
+  static const char hx[] = "0123456789abcdef";
+  for (int i = 7; i >= 0; i--) { out[i] = hx[h & 15u]; h >>= 4; }
+  out[8] = 0;
+}
+// 序列埠的配對碼指令（燈板在更新模式才收，格式照 BPWIFI 那一套）：
+//   BPPAIR?           問現在的配對碼                    → BPPAIR CODE <號碼> <AUTO|SET> <晶片雜湊>
+//   BPPAIR <4 位數>    改成這個號碼（跟序號算的一樣＝恢復）→ 同一種 BPPAIR CODE 那一行（改好之後的）
+//   BPPAIR-           恢復成序號算的                    → 同一種 BPPAIR CODE 那一行
+//   不收的回 BPPAIR ERR <原因>；別的字不理。AUTO＝序號算的、SET＝改過的
+#define BP_OTA_PAIR_ASK   1
+#define BP_OTA_PAIR_SET   2
+#define BP_OTA_PAIR_RESET 3
+// 一行序列埠的字 → 0＝不是配對碼的指令；BP_OTA_PAIR_ASK／SET（號碼寫進 code）／RESET；-1＝不收（原因寫進 reply）
+static inline int bp_ota_pair_cmd(const char* line, char code[5], char* reply, int cap) {
+  reply[0] = 0;
+  if (strncmp(line, "BPPAIR", 6) != 0) return 0;
+  int len = (int)strlen(line);
+  while (len > 6 && (line[len - 1] == ' ' || line[len - 1] == '\t')) len--;     // 後面多的空白不管
+  if (len == 7 && line[6] == '?') return BP_OTA_PAIR_ASK;
+  if (len == 7 && line[6] == '-') return BP_OTA_PAIR_RESET;
+  if (line[6] != ' ') return 0;                   // BPPAIR、BPPAIRX…：不是這個指令
+  int at = 7;
+  while (at < len && line[at] == ' ') at++;
+  bool ok = len - at == 4;
+  for (int i = at; ok && i < len; i++) ok = line[i] >= '0' && line[i] <= '9';
+  if (!ok) { snprintf(reply, cap, "BPPAIR ERR 配對碼要 4 位數字（0000 到 9999）"); return -1; }
+  memcpy(code, line + at, 4);
+  code[4] = 0;
+  return BP_OTA_PAIR_SET;
+}
+// 回答的那一行：BPPAIR CODE <號碼> <AUTO|SET> <晶片雜湊>。回傳長度
+static inline int bp_ota_pair_reply(const char* code, bool custom, const char* chip, char* out, int cap) {
+  return snprintf(out, cap, "BPPAIR CODE %.4s %s %.16s", code, custom ? "SET" : "AUTO", chip);
+}
+
+// 置物櫃 GET meta 的回應：{"ready":false} 或 {"ready":true,"seq":…,"size":…,"sha256":"…"}。看得懂回 0（m->ready 說有沒有新程式），看不懂回 -1
+static inline int bp_ota_parse_meta(const char* s, BPOtaMeta* m) {
+  m->ready = false; m->seq = 0; m->size = 0; m->sha256[0] = 0;
+  bool hasReady = false, ready = false, hasSeq = false, hasSha = false;
+  const char* p = bp_js_ws(s);
+  if (*p != '{') return -1;
+  p = bp_js_ws(p + 1);
+  if (*p != '}') for (;;) {
+    char key[8];
+    int kl;
+    p = bp_js_str(p, key, sizeof(key), &kl);
+    if (!p) return -1;
+    p = bp_js_ws(p);
+    if (*p != ':') return -1;
+    p = bp_js_ws(p + 1);
+    if (kl == 5 && strcmp(key, "ready") == 0) {
+      if (strncmp(p, "true", 4) == 0) { ready = true; p += 4; }
+      else if (strncmp(p, "false", 5) == 0) { ready = false; p += 5; }
+      else return -1;
+      hasReady = true;
+    } else if (kl == 3 && strcmp(key, "seq") == 0) {
+      if (!(p = bp_js_uint(p, &m->seq))) return -1;
+      hasSeq = true;
+    } else if (kl == 4 && strcmp(key, "size") == 0) {
+      if (!(p = bp_js_uint(p, &m->size))) return -1;
+    } else if (kl == 6 && strcmp(key, "sha256") == 0) {
+      int l;
+      if (*p != '"' || !(p = bp_js_str(p, m->sha256, sizeof(m->sha256), &l))) return -1;
+      if (l != 64) return -1;
+      for (int i = 0; i < 64; i++) {
+        char c = m->sha256[i];
+        if (c >= 'A' && c <= 'F') m->sha256[i] = c = (char)(c - 'A' + 'a');
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return -1;
+      }
+      hasSha = true;
+    } else if (!(p = bp_js_skip(p))) return -1;
+    p = bp_js_ws(p);
+    if (*p == ',') { p = bp_js_ws(p + 1); continue; }
+    if (*p == '}') { p++; break; }
+    return -1;
+  }
+  if (!hasReady) return -1;
+  if (!ready) return 0;
+  if (!hasSeq || !hasSha || m->size == 0 || m->size > BP_OTA_MAX_BIN) return -1;
+  m->ready = true;
+  return 0;
+}
+
+// Wi-Fi 斷線原因（ESP-IDF 的 wifi_err_reason_t）分三類：2＝附近找不到這個名稱、1＝密碼不對、0＝其他（訊號不好之類，重試）。
+// 密碼打錯時 WPA2 通常是 4 次握手逾時（15）或 204，有的基地台直接回認證失敗（202）。數字跟板子的標頭檔對過（板子那邊有 static_assert）
+static inline int bp_ota_reason_kind(int r) {
+  if (r == 201 || r == 210 || r == 211 || r == 212) return 2;
+  if (r == 14 || r == 15 || r == 202 || r == 204) return 1;
+  return 0;
+}
+
+// 算出來的 sha256（32 個位元組）跟置物櫃給的 16 進位字串比對（大小寫都可以）
+static inline bool bp_ota_hex_eq(const uint8_t dig[32], const char* hex) {
+  static const char H[] = "0123456789abcdef";
+  for (int i = 0; i < 32; i++) {
+    for (int k = 0; k < 2; k++) {
+      char c = hex[i * 2 + k];
+      if (c >= 'A' && c <= 'F') c = (char)(c - 'A' + 'a');
+      if (c != H[k == 0 ? dig[i] >> 4 : dig[i] & 15]) return false;
+    }
+  }
+  return hex[64] == 0;
+}
+
+// 要先連哪幾組：存好的裡面，附近掃得到的才連，訊號強的先（同一個名稱有好幾台基地台時取最強的）。order 寫存好的第幾組，回傳幾組
+static inline int bp_ota_pick(const BPOtaNet* nets, int n, const char* const* seen, const int* rssi, int m, int* order) {
+  int best[BP_OTA_MAX_NETS], k = 0;
+  if (n > BP_OTA_MAX_NETS) n = BP_OTA_MAX_NETS;
+  for (int i = 0; i < n; i++) {
+    int b = -1000;
+    for (int j = 0; j < m; j++) if (strcmp(nets[i].ssid, seen[j]) == 0 && rssi[j] > b) b = rssi[j];
+    if (b == -1000) continue;
+    int at = k;
+    while (at > 0 && best[at - 1] < b) { best[at] = best[at - 1]; order[at] = order[at - 1]; at--; }
+    best[at] = b; order[at] = i;
+    k++;
+  }
+  return k;
+}
+
+// 回報置物櫃的 JSON：{"state":"…","pct":…,"err":"…"}。err 放不下就截掉；寫了幾個位元組，放不下開頭就回 -1
+static inline int bp_ota_progress_json(int state, int pct, const char* err, char* out, int cap) {
+  const char* name = state == BP_OTA_SCANNING ? "scanning" : state == BP_OTA_CONNECTING ? "connecting" : state == BP_OTA_DOWNLOADING ? "downloading"
+                   : state == BP_OTA_FAILED ? "failed" : state == BP_OTA_DONE ? "done" : "waiting";
+  int n = snprintf(out, cap, "{\"state\":\"%s\",\"pct\":%d,\"err\":\"", name, pct < 0 ? 0 : (pct > 100 ? 100 : pct));
+  if (n < 0 || n + 3 > cap) return -1;
+  for (const char* e = err ? err : ""; *e; e++) {
+    const char c = *e;
+    if ((unsigned char)c < 0x20) continue;
+    const int need = (c == '"' || c == '\\') ? 2 : 1;
+    if (n + need + 3 > cap) break;
+    if (need == 2) out[n++] = '\\';
+    out[n++] = c;
+  }
+  out[n++] = '"'; out[n++] = '}'; out[n] = 0;
+  return n;
+}
 #endif
 
 #ifdef __EMSCRIPTEN__
@@ -1236,6 +1984,17 @@ inline void bp_audio_poll() {}          // 取樣由 JS 主動推入
 #ifdef BP_WAND
 // 預覽沒有無線：工具頁的「揮魔杖」按鈕經 bp_wand_wave（wrapper 匯出）直接算一揮，不看名單
 inline void bp_wand_press() { bp_wand_count = bp_wand_count + 1; }
+#endif
+#ifdef BP_LINK
+// 預覽沒有無線：送出去沒人收（回 true）、收不到東西。最後送出的那一包記下來給測試核對格式（bp_link_sent_buf）
+static uint8_t bp_link_sent[BP_LINK_HEAD + BP_LINK_MAX];
+static int     bp_link_sent_n = 0;
+inline int  bp_link_id() { return bp_link_me; }
+inline bool bp_link_out(const uint8_t* pkt, int n) {
+  for (int i = 0; i < n; i++) bp_link_sent[i] = pkt[i];
+  bp_link_sent_n = n;
+  return true;
+}
 #endif
 #ifdef STRIP
 inline void bp_begin()      { clear(); strip.clear(); }
@@ -1675,19 +2434,83 @@ inline void bp_buzzer_begin() {
 static volatile uint8_t bp_wand_evt = 0;       // 還沒印的事件：0＝沒有、1＝新的一揮、3＝不在名單上的魔杖揮了
 static uint8_t bp_wand_evt_mac[6];
 static int     bp_wand_evt_rssi = 0;
-static void bp_wand_recv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
-  const int r = bp_wand_accept(info->src_addr, data, len, (uint32_t)millis());
+static void bp_wand_note(const esp_now_recv_info_t* info, int r) {
   if (r != 1 && r != 3) return;
   for (int i = 0; i < 6; i++) bp_wand_evt_mac[i] = info->src_addr[i];
   bp_wand_evt_rssi = info->rx_ctrl ? info->rx_ctrl->rssi : 0;
   bp_wand_evt = (uint8_t)r;
 }
+#endif
+
+#ifdef BP_LINK
+// ── 燈板互傳（板子）────────────────────────────────────────────────
+// 自己的編號：晶片的 MAC 算配對碼（跟無線上傳同一個算法、同一個 MAC），第一次問的時候讀
+inline int bp_link_id() {
+  if (bp_link_me < 0) {
+    uint8_t mac[6];
+    esp_efuse_mac_get_default(mac);     // 跟 esptool 印出來的順序一樣（無線上傳的 bp_ota_mode 也是讀這個）
+    bp_link_me = (int)bp_ota_pair_num(mac);
+  }
+  return bp_link_me;
+}
+static const uint8_t bp_link_bcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+// 廣播出去：ESP-NOW 只是排進送出的佇列，馬上回來；佇列滿了（一格送太多包）回 false，這一包就不送了
+inline bool bp_link_out(const uint8_t* pkt, int n) {
+  return bp_link_ok && esp_now_send(bp_link_bcast, pkt, (size_t)n) == ESP_OK;
+}
+// 每格畫面：收件匣滿了丟掉的包數，每秒最多印一行
+inline void bp_link_report() {
+  static uint32_t told = 0, lastMs = 0;
+  const uint32_t d = bp_link_drop;
+  if (d == told || !Serial) return;
+  const uint32_t now = (uint32_t)millis();
+  if (told != 0 && now - lastMs < 1000u) return;
+  Serial.printf("[link] 收件匣滿了（%d 包），丟掉最舊的 %lu 包：每一格都要用 while (link.read(…)) 把收到的讀完\n",
+                BP_LINK_BOX, (unsigned long)(d - told));
+  told = d;
+  lastMs = now;
+}
+#endif
+
+#ifdef BP_RADIO
+// ── 無線（魔杖、互傳共用，板子）：只開一次，同一個頻道，收到的封包交給 bp_radio_take 分給兩邊 ─────────
+// 收到封包的函式在無線那邊的工作裡跑：收到的時間在這裡記（互傳的 link.at()），不是主程式讀的時候
+static void bp_radio_recv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+  int w = 0;
+  bp_radio_take(info->src_addr, data, len, (uint32_t)millis(), &w);
+#ifdef BP_WAND
+  bp_wand_note(info, w);
+#endif
+}
+inline void bp_radio_begin() {
+  WiFi.mode(WIFI_STA);                          // 不連任何基地台，只是把無線打開
+  esp_wifi_set_ps(WIFI_PS_NONE);                // 一直開著接收：魔杖只喊三聲、別的燈板隨時會送，睡著就聽不到
+  esp_wifi_set_channel(BP_RADIO_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  const bool ok = esp_now_init() == ESP_OK && esp_now_register_recv_cb(bp_radio_recv) == ESP_OK;
+#ifdef BP_WAND
+  bp_wand_ok = ok;
+#endif
+#ifdef BP_LINK
+  // 廣播要先把「所有人」（FF:FF:FF:FF:FF:FF）加進名單；頻道 0＝用現在的頻道（上面設的 1），不加密
+  esp_now_peer_info_t peer;
+  memset(&peer, 0, sizeof(peer));
+  for (int i = 0; i < 6; i++) peer.peer_addr[i] = 0xFF;
+  peer.channel = 0;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  bp_link_ok = ok && esp_now_add_peer(&peer) == ESP_OK;
+  if (Serial) {
+    if (!bp_link_ok) Serial.println("[link] ✗ 無線沒有開成功：收不到也送不出去");
+    else Serial.printf("[link] 房間「%s」，這一片的編號 %04d（頻道 %d）\n", bp_link_txt, bp_link_id(), BP_RADIO_CHANNEL);
+  }
+#endif
+  (void)ok;
+}
+#endif
+
+#ifdef BP_WAND
 inline void bp_wand_begin() {
   bp_wand_parse();
-  WiFi.mode(WIFI_STA);                          // 不連任何基地台，只是把無線打開
-  esp_wifi_set_ps(WIFI_PS_NONE);                // 一直開著接收：魔杖只喊三聲，睡著就聽不到
-  esp_wifi_set_channel(BP_WAND_CHANNEL, WIFI_SECOND_CHAN_NONE);
-  bp_wand_ok = esp_now_init() == ESP_OK && esp_now_register_recv_cb(bp_wand_recv) == ESP_OK;
   if (!Serial) return;
   if (!bp_wand_ok) { Serial.println("[wand] ✗ 無線沒有開成功，收不到魔杖"); return; }
   if (bp_wand_bad) Serial.println("[wand] ✗ 程式開頭的 WAND 有看不懂的編號：一支魔杖是 12 個字，像 A1:B2:C3:D4:E5:F6，幾支用逗號隔開");
@@ -1712,6 +2535,596 @@ inline void bp_wand_report() {
 }
 #endif
 
+#if defined(BP_OTA) || defined(BP_OTA_APP)
+// ── 無線上傳（試做）：一段式的更新模式與兩段式的學員作品共用 ───────────────────────
+#define BP_OTA_HOLD_MS    300             // 按鈕 1 要一直按著多久才算「按住開機」（擋雜訊）
+
+// 新程式什麼時候算換好：一開機就算（Arduino 核心預設的做法，esp32-hal-misc.c 的 initArduino() 在 setup() 之前就確認）。
+// 原本做過「跑滿 10 秒才確認、10 秒內重開就退回上一版」（蓋掉核心的 verifyRollbackLater()），巴特 2026-12-08 定：不要——
+// 開機程式分不出「當掉」和「10 秒內被拔電」，好好的作品也會被退回去。作品當掉就按住按鈕 1 插電進更新模式（這個檢查在學員的程式之前）
+
+// 開機時按鈕 1 有沒有一直按著（bp_buttons_begin 剛讀過一次）：要連續 BP_OTA_HOLD_MS 都讀到按著，碰一下、雜訊都不算
+inline bool bp_ota_held() {
+  if (!bp_btn_down[0]) return false;
+  const uint32_t t0 = millis();
+  while (millis() - t0 < BP_OTA_HOLD_MS) {
+    if (digitalRead(BP_BTN1_PIN) != LOW) return false;
+    delay(5);
+  }
+  return true;
+}
+#endif
+
+#ifdef BP_OTA_APP
+// ── 無線上傳（兩段式）：學員作品這一側 ──────────────────────────────────────
+// 作品裡沒有 Wi-Fi：開機按住按鈕 1 → 找 factory 分割（更新程式）→ 設成下次開機用它（對 factory 會清掉 otadata）→ 重開，
+// 就進了更新程式的更新模式。用種類找、不寫死位址：作品在前面（2026-12-09 起，factory 在 0x270000）或舊的排法（factory 在 0x10000）都找得到。
+// 找不到 factory（分割表裡沒有：用舊的編譯站、或用 Arduino IDE 從沒有 partitions.csv 的草稿上傳過）就照常跑作品
+inline void bp_ota_app_jump() {
+  if (!bp_ota_held()) return;
+  const esp_partition_t* f = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+  if (!f) {
+    if (Serial) Serial.println("[ota] 燈板裡沒有更新程式（分割表裡沒有）：請用 Babit 工具 USB 上傳一次，之後按住按鈕 1 開機才會進更新模式");
+    return;
+  }
+  const esp_err_t e = esp_ota_set_boot_partition(f);
+  if (e != ESP_OK) {
+    if (Serial) Serial.printf("[ota] 切不到更新程式（%s）：照常跑作品\n", esp_err_to_name(e));
+    return;
+  }
+  if (Serial) { Serial.println("[ota] 切到更新程式，重新開機"); Serial.flush(); }
+  ESP.restart();
+}
+#endif
+
+#ifdef BP_OTA
+// ── 無線上傳（試做）：更新模式（板子）──────────────────────────────────────
+// 開機時按住按鈕 1 → 更新模式：連 Wi-Fi，用配對碼去置物櫃（BP_OTA_URL）問有沒有新程式，有就下載、寫進沒在用的那個程式槽、重開。
+// 兩分鐘內都沒有新程式就關掉 Wi-Fi、從 begin() 照常返回，跑原本的作品。約定（網址、燈號、NVS）在 docs/ota-mvp-contract.md。
+// 兩段式的更新程式（BP_OTA_UPDATER）：開機直接進來，不用按按鈕；下載的作品寫進 ota_0（從 factory 跑時核心的 Update 自己挑 ota_0）。
+// 兩分鐘沒有新程式：ota_0 有能開機的作品就切過去重開，沒有就一直留在更新模式（見 bp_ota_app_ready）。
+// 分兩個工作：網路（連線、問、下載，會卡住好幾秒）在另一個工作裡跑；這裡（主程式）每 20 毫秒畫一格、讀序列埠，畫面才不會頓、
+// 老師從序列埠送 Wi-Fi 設定時也一直收得到。兩邊只靠下面幾個變數溝通。
+#ifndef BP_OTA_URL
+#error "bp_ota_config.h 要有一行 #define BP_OTA_URL \"https://…\"（置物櫃的網址，結尾不帶 /）"
+#endif
+#define BP_OTA_POLL_MS    3000            // 多久問一次 meta（約定）
+#define BP_OTA_IDLE_MS    120000          // 進更新模式後這麼久都沒有新程式就離開（約定：2 分鐘）
+#define BP_OTA_JOIN_MS    15000           // 連一組 Wi-Fi 最多等多久
+#define BP_OTA_HTTP_MS    8000            // 問置物櫃（meta、progress）最多等多久
+#define BP_OTA_READ_MS    15000           // 下載時多久沒收到東西就當成斷了
+#define BP_OTA_LINE_MAX   2048            // 序列埠一行最長（10 組 Wi-Fi 用 \u 寫中文也夠）
+#define BP_OTA_TRIES      3               // 同一份新程式下載失敗幾次就不再試（等置物櫃換一份）
+#define BP_OTA_DIM        0.25f           // 整塊調暗：更新模式時的亮度（照樣乘電源的上限；接電腦時本來就很暗，見 bp_led_bri）
+static_assert(WIFI_REASON_NO_AP_FOUND == 201 && WIFI_REASON_AUTH_FAIL == 202 && WIFI_REASON_HANDSHAKE_TIMEOUT == 204 &&
+              WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT == 15 && WIFI_REASON_MIC_FAILURE == 14 && WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY == 210 &&
+              WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD == 211 && WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD == 212,
+              "Wi-Fi 斷線原因的編號跟 bp_ota_reason_kind 寫的不一樣（ESP32 核心改版了？）");
+
+// ── 兩個工作之間共用的狀態 ──
+static volatile int      bp_ota_state = BP_OTA_SCANNING;   // 狀態列現在顯示哪一種
+static volatile int      bp_ota_pct = 0;                   // 下載了幾 %
+static volatile bool     bp_ota_stop = false;              // 主程式 → 網路：收工（兩分鐘到了）
+static volatile bool     bp_ota_reload = false;            // 主程式 → 網路：收到新的 Wi-Fi 設定，重新找、重新連
+static volatile bool     bp_ota_busy = false;              // 網路 → 主程式：正在下載（兩分鐘到了也不能走）
+static volatile bool     bp_ota_reboot = false;            // 網路 → 主程式：換好了，重開
+static volatile bool     bp_ota_ended = false;             // 網路 → 主程式：網路的工作結束了（Wi-Fi 已經關掉）
+// 寫 flash 跟送燈板資料互相排開（巴特 2026-12-09 拍到：無線上傳下載的那幾秒燈板整片亂閃）。寫 flash 時 CPU 會暫停幾毫秒，
+// 剛好正在送給燈珠的資料就斷掉，後面的燈讀到亂的：半片變色、整片全白（全白還會瞬間吃很大的電）、整片暗掉。
+// 兩邊拿同一把鎖：網路那邊每次動 flash（Update.begin／write／end）之前拿，主程式送燈板資料（bp_ota_show）之前拿，誰先拿到另一邊就等它做完。
+// 寫一塊約幾毫秒、送一次燈板約 8 毫秒，互相等不會讓下載或畫面明顯變慢
+static SemaphoreHandle_t bp_ota_flash_mx = NULL;
+inline void bp_ota_flash_lock()   { if (bp_ota_flash_mx) xSemaphoreTake(bp_ota_flash_mx, portMAX_DELAY); }
+inline void bp_ota_flash_unlock() { if (bp_ota_flash_mx) xSemaphoreGive(bp_ota_flash_mx); }
+inline void bp_ota_show() { bp_ota_flash_lock(); bp_show(); bp_ota_flash_unlock(); }
+// 下載期間燈板不自己重畫（巴特 2026-12-09：只把寫 flash 排開還是會閃）。壞掉的那幾格是「送到一半斷掉，後面的燈全部變成剛剛那個顏色」：
+// 送給燈珠的資料要一小段一小段即時補進去，下載時（一直收資料、解密）補的動作會被拖慢，一慢就壞。所以改成：
+// 下載中主程式不再每 20 毫秒重畫（bp_ota_hold），只有網路那邊停下來的時間點——開始下載前、每 25%——叫它畫一格（bp_ota_sync_frame），
+// 等它畫完才繼續收資料。停住的那一格會留幾百毫秒，所以連送兩次，萬一第一次壞了馬上蓋掉。下載期間送了幾次記在 bp_ota_frames（回報給工具頁）
+static volatile bool     bp_ota_hold = false;              // 網路 → 主程式：下載中，燈板不要自己重畫
+static volatile bool     bp_ota_draw_req = false;          // 網路 → 主程式：我現在停著，畫一格
+static volatile uint32_t bp_ota_frames = 0;                // 下載期間送了幾次燈板資料
+inline void bp_ota_sync_frame() {
+  bp_ota_draw_req = true;
+  const uint32_t t0 = millis();
+  while (bp_ota_draw_req && millis() - t0 < 300) vTaskDelay(pdMS_TO_TICKS(2));   // 主程式畫完會放下來；它沒回應也不能卡住下載
+}
+static volatile uint32_t bp_ota_fail_until = 0;            // 下載失敗：這個時間之前狀態列顯示紅色左右輪流閃
+static volatile int      bp_ota_reason = 0;                // 最近一次 Wi-Fi 斷線的原因（Wi-Fi 的事件裡寫）
+static volatile int      bp_ota_drops = 0;                 // 這次連線斷了幾次
+static BPOtaNet          bp_ota_nets[BP_OTA_MAX_NETS];     // 存好的 Wi-Fi（主程式收到新的就換掉；網路那邊用之前先複製一份）
+static int               bp_ota_net_n = 0;
+static SemaphoreHandle_t bp_ota_lock = 0;
+static char              bp_ota_code[5] = "0000";          // 現在用的配對碼（畫面、去置物櫃都用它）：改過就是改過的那個。主程式改、要拿 bp_ota_lock
+static char              bp_ota_auto[5] = "0000";          // 晶片序號算的配對碼
+static bool              bp_ota_custom = false;            // 現在用的是改過的號碼
+static char              bp_ota_chip[9] = "";              // 晶片序號的雜湊（bp_ota_chip_hash）
+
+// ── Wi-Fi 名稱與密碼：NVS 命名空間 bpwifi（約定），鍵 nets＝BPOtaNet 一筆一筆接起來（最多 10 筆，每筆 98 個位元組）──
+// 存在 NVS（0x9000–0xE000）：USB 上傳在無線版開著時分兩段寫、不碰這一段，無線更新只寫程式槽，都不會清掉
+inline int bp_ota_load(BPOtaNet* nets) {
+  Preferences pr;
+  if (!pr.begin("bpwifi", true)) return 0;        // 從來沒存過：命名空間還不存在
+  const size_t len = pr.getBytesLength("nets");
+  int n = 0;
+  if (len && len % sizeof(BPOtaNet) == 0 && len <= sizeof(BPOtaNet) * BP_OTA_MAX_NETS) {
+    pr.getBytes("nets", nets, len);
+    n = (int)(len / sizeof(BPOtaNet));
+    for (int i = 0; i < n; i++) { nets[i].ssid[32] = 0; nets[i].pass[64] = 0; }
+  }
+  pr.end();
+  return n;
+}
+inline bool bp_ota_save(const BPOtaNet* nets, int n) {
+  Preferences pr;
+  if (!pr.begin("bpwifi", false)) return false;
+  const size_t len = sizeof(BPOtaNet) * (size_t)n;
+  // 0 組（全部清掉）：putBytes 長度 0 什麼都不寫、舊的會留著，要把鍵刪掉
+  const bool ok = n == 0 ? (pr.remove("nets") || !pr.isKey("nets")) : pr.putBytes("nets", nets, len) == len;
+  pr.end();
+  return ok;
+}
+// ── 改過的配對碼（2026-12-09）：同一個命名空間 bpwifi 的 pair 鍵（0–9999）。沒有這個鍵＝用序號算的。
+// 清掉 Wi-Fi（bp_ota_save 0 組）只刪 nets 鍵，不碰這個鍵
+inline int bp_ota_pair_load() {                      // 改過的號碼（0–9999）；沒改過回 -1
+  Preferences pr;
+  if (!pr.begin("bpwifi", true)) return -1;          // 從來沒存過：命名空間還不存在
+  const uint16_t v = pr.isKey("pair") ? pr.getUShort("pair", 0xFFFF) : 0xFFFF;
+  pr.end();
+  return v <= 9999 ? (int)v : -1;
+}
+inline bool bp_ota_pair_store(int v) {               // v 是 0–9999：存起來；負的：刪掉（恢復成序號算的）
+  Preferences pr;
+  if (!pr.begin("bpwifi", false)) return false;
+  const bool ok = v < 0 ? (pr.remove("pair") || !pr.isKey("pair")) : pr.putUShort("pair", (uint16_t)v) == 2;
+  pr.end();
+  return ok;
+}
+
+// ── 序列埠：BPWIFI 那幾個指令（見 bp_ota_wifi_cmd）──（主程式每格讀）。密碼不回顯、不印，用完的暫存區清掉
+static char bp_ota_line[BP_OTA_LINE_MAX];
+static int  bp_ota_line_n = 0;
+static bool bp_ota_line_long = false;
+static volatile uint32_t bp_ota_idle_from = 0;     // 兩分鐘從什麼時候開始算（收到新的 Wi-Fi 設定、改了配對碼、下載失敗時重算）
+// 配對碼的指令（BPPAIR?、BPPAIR <4 位數>、BPPAIR-，見 bp_ota_pair_cmd）。回 true＝是配對碼的指令，reply 是要回的那一行。
+// 改號：先存進 NVS，成功才在鎖裡換掉現在用的號碼（畫面馬上換、網路那邊下一次問置物櫃就用新的），兩分鐘重算。
+// 改成跟序號算的一樣＝恢復（刪掉 pair 鍵）
+inline bool bp_ota_pair_line(const char* line, char* reply, int cap) {
+  char code[5] = "";
+  const int r = bp_ota_pair_cmd(line, code, reply, cap);
+  if (r == 0) return false;
+  if (r < 0) return true;                           // 不收：reply 已經寫好原因
+  if (r != BP_OTA_PAIR_ASK) {
+    const bool reset = r == BP_OTA_PAIR_RESET || strcmp(code, bp_ota_auto) == 0;
+    if (!bp_ota_pair_store(reset ? -1 : atoi(code))) { snprintf(reply, cap, "BPPAIR ERR 存不進燈板（NVS 寫入失敗）"); return true; }
+    xSemaphoreTake(bp_ota_lock, portMAX_DELAY);
+    memcpy(bp_ota_code, reset ? bp_ota_auto : code, 5);
+    bp_ota_custom = !reset;
+    xSemaphoreGive(bp_ota_lock);
+    bp_ota_idle_from = millis();
+  }
+  bp_ota_pair_reply(bp_ota_code, bp_ota_custom, bp_ota_chip, reply, cap);
+  return true;
+}
+inline void bp_ota_line_done() {
+  bp_ota_line[bp_ota_line_n] = 0;
+  static BPOtaNet work[BP_OTA_MAX_NETS];            // 燈板裡現在存的複製一份來改：存進 NVS 成功才換上去
+  static char reply[BP_OTA_REPLY_MAX];
+  if (bp_ota_pair_line(bp_ota_line, reply, sizeof(reply))) {   // 配對碼的指令：回答完就好（不經過 Wi-Fi 那一套）
+    Serial.println(reply);
+    memset(reply, 0, sizeof(reply));
+    memset(bp_ota_line, 0, sizeof(bp_ota_line));
+    return;
+  }
+  xSemaphoreTake(bp_ota_lock, portMAX_DELAY);
+  memcpy(work, bp_ota_nets, sizeof(work));
+  int n = bp_ota_net_n;
+  xSemaphoreGive(bp_ota_lock);
+  const int r = bp_ota_wifi_cmd(bp_ota_line, work, &n, reply, sizeof(reply));
+  if (r == 2) {
+    if (!bp_ota_save(work, n)) snprintf(reply, sizeof(reply), "BPWIFI ERR 存不進燈板（NVS 寫入失敗）");
+    else {
+      xSemaphoreTake(bp_ota_lock, portMAX_DELAY);
+      memcpy(bp_ota_nets, work, sizeof(work));
+      bp_ota_net_n = n;
+      xSemaphoreGive(bp_ota_lock);
+      bp_ota_reload = true;
+      bp_ota_idle_from = millis();
+    }
+  }
+  if (r) Serial.println(reply);                     // 別的字（r＝0）不理
+  memset(work, 0, sizeof(work));
+  memset(reply, 0, sizeof(reply));
+  memset(bp_ota_line, 0, sizeof(bp_ota_line));
+}
+inline void bp_ota_serial() {
+  while (Serial.available() > 0) {
+    const int c = Serial.read();
+    if (c < 0) break;
+    if (c == '\n' || c == '\r') {
+      if (bp_ota_line_long) Serial.println("BPWIFI ERR 這一行太長");
+      else if (bp_ota_line_n > 0) bp_ota_line_done();
+      bp_ota_line_n = 0;
+      bp_ota_line_long = false;
+      continue;
+    }
+    if (bp_ota_line_n < BP_OTA_LINE_MAX - 1) bp_ota_line[bp_ota_line_n++] = (char)c;
+    else bp_ota_line_long = true;
+  }
+}
+
+// ── 網路的工作 ──
+// 置物櫃是 HTTPS（*.workers.dev）：用 ESP32 核心內建的根憑證包（Mozilla 的整包，sdkconfig 的 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL）
+// 真的驗證憑證。憑證包編在核心預編好的 libmbedtls.a 裡（x509_crt_bundle.S），NetworkClientSecure 只收得到指標，自己指過去
+extern const uint8_t bp_ota_ca_start[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t bp_ota_ca_end[] asm("_binary_x509_crt_bundle_end");
+inline void bp_ota_tls(NetworkClientSecure* c) { c->setCACertBundle(bp_ota_ca_start, (size_t)(bp_ota_ca_end - bp_ota_ca_start)); }
+// 網路那邊用：配對碼可能正被序列埠那邊改（BPPAIR），拿鎖複製一份再組網址
+inline String bp_ota_url(const char* tail) {
+  char c[5];
+  xSemaphoreTake(bp_ota_lock, portMAX_DELAY);
+  memcpy(c, bp_ota_code, 5);
+  xSemaphoreGive(bp_ota_lock);
+  return String(BP_OTA_URL "/ota/") + c + tail;
+}
+
+static void bp_ota_wifi_event(arduino_event_id_t, arduino_event_info_t info) {
+  bp_ota_reason = info.wifi_sta_disconnected.reason;
+  bp_ota_drops = bp_ota_drops + 1;
+}
+// 等一下；收到新設定或要收工就提早回來（回 false）
+inline bool bp_ota_nap(uint32_t ms) {
+  const uint32_t t0 = millis();
+  while (millis() - t0 < ms) {
+    if (bp_ota_stop || bp_ota_reload) return false;
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  return true;
+}
+
+// 試做量時間用：這一次下載各段花了多久（毫秒），「換好了」那一次回報放在 err 欄帶出去，工具頁的 otaDiag 會讀（d1 開頭）
+static char bp_ota_diag[200] = "";
+static uint32_t bp_ota_meta_ms = 0;               // 最近一次問 meta 來回花了多久
+
+// 回報進度（POST progress）。連不上就算了，不影響更新
+inline bool bp_ota_report(HTTPClient& http, NetworkClientSecure* tls, int state, int pct, const char* err) {
+  char body[288];
+  if (bp_ota_progress_json(state, pct, err, body, sizeof(body)) < 0) return false;
+  if (!http.begin(*tls, bp_ota_url("/progress"))) return false;
+  http.addHeader("Content-Type", "application/json");
+  const int code = http.POST((uint8_t*)body, strlen(body));
+  http.end();
+  return code == 200;
+}
+
+// 下載、邊收邊算 sha256、寫進沒在用的程式槽；sha256 一樣才換上去。成功回 true，失敗把原因寫進 err
+inline bool bp_ota_download(const BPOtaMeta& meta, HTTPClient& api, NetworkClientSecure* apiTls, char* err, size_t errCap) {
+  NetworkClientSecure* tls = new NetworkClientSecure();
+  bp_ota_tls(tls);
+  HTTPClient http;
+  http.setConnectTimeout(BP_OTA_HTTP_MS);
+  http.setTimeout(BP_OTA_READ_MS);
+  bool ok = false;
+  uint8_t* buf = (uint8_t*)malloc(4096);
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  uint32_t uConn = 0, uRead = 0, uFlash = 0, uIdle = 0, uRpt = 0, uEnd = 0, nRead = 0, u = micros();   // 各段累計（微秒）
+  bp_ota_diag[0] = 0;
+  do {
+    if (!buf) { snprintf(err, errCap, "記憶體不夠"); break; }
+    if (!http.begin(*tls, bp_ota_url("/bin"))) { snprintf(err, errCap, "連不上置物櫃"); break; }
+    const int code = http.GET();
+    uConn = micros() - u;                           // 另開一條加密連線、送出要求、等到回應的開頭
+    if (code != 200) { snprintf(err, errCap, "bin 回 %d", code); break; }
+    const int len = http.getSize();
+    if (len <= 0 || (uint32_t)len != meta.size) { snprintf(err, errCap, "大小不對（%d，meta 說 %lu）", len, (unsigned long)meta.size); break; }
+    bp_ota_flash_lock(); const bool began = Update.begin((size_t)len, U_FLASH); bp_ota_flash_unlock();
+    if (!began) { snprintf(err, errCap, "程式槽放不下：%s", Update.errorString()); break; }
+    mbedtls_sha256_starts(&sha, 0);
+    NetworkClient* s = http.getStreamPtr();
+    uint32_t got = 0, last = millis();
+    int told = 0;                                   // 回報過的 %（每 25% 回報一次，不要太頻繁）
+    bool broke = false;
+    while (got < (uint32_t)len) {
+      u = micros();
+      const int avail = s->available();
+      if (avail <= 0) {
+        if (!s->connected() || millis() - last > BP_OTA_READ_MS) { broke = true; break; }
+        vTaskDelay(pdMS_TO_TICKS(2));
+        uIdle += micros() - u;                      // 沒有資料可以收：在等網路
+        continue;
+      }
+      size_t want = (size_t)avail;
+      if (want > 4096) want = 4096;
+      if (want > (uint32_t)len - got) want = (uint32_t)len - got;
+      const int r = s->read(buf, want);
+      uRead += micros() - u;                        // 有資料：解密、搬出來
+      if (r <= 0) continue;
+      last = millis();
+      nRead++;
+      u = micros();
+      mbedtls_sha256_update(&sha, buf, (size_t)r);
+      bp_ota_flash_lock(); const size_t wrote = Update.write(buf, (size_t)r); bp_ota_flash_unlock();   // 寫的時候不送燈板資料
+      if (wrote != (size_t)r) { snprintf(err, errCap, "寫不進程式槽：%s", Update.errorString()); broke = true; break; }
+      uFlash += micros() - u;                       // 算 sha256、寫進程式槽（含擦除）
+      got += (uint32_t)r;
+      bp_ota_pct = (int)((uint64_t)got * 100 / (uint32_t)len);
+      if (bp_ota_pct >= told + 25 && bp_ota_pct < 100) {
+        told = bp_ota_pct / 25 * 25;
+        bp_ota_sync_frame();                        // 這時候沒有在收資料、也沒有在寫 flash：畫一格進度
+        u = micros();
+        bp_ota_report(api, apiTls, BP_OTA_DOWNLOADING, bp_ota_pct, "");
+        uRpt += micros() - u;                       // 回報 25、50、75%
+      }
+    }
+    if (broke) { if (!err[0]) snprintf(err, errCap, "下載到一半斷了（%lu／%d）", (unsigned long)got, len); Update.abort(); break; }
+    u = micros();
+    uint8_t dig[32];
+    mbedtls_sha256_finish(&sha, dig);
+    if (!bp_ota_hex_eq(dig, meta.sha256)) { snprintf(err, errCap, "sha256 不一樣"); Update.abort(); break; }
+    bp_ota_flash_lock(); const bool ended = Update.end(); bp_ota_flash_unlock();
+    if (!ended) { snprintf(err, errCap, "換不上去：%s", Update.errorString()); break; }
+    uEnd = micros() - u;                            // 核心檢查寫進去的程式、設定下次從新的開機
+    ok = true;
+    wifi_ps_type_t ps = WIFI_PS_NONE;
+    esp_wifi_get_ps(&ps);
+    snprintf(bp_ota_diag, sizeof(bp_ota_diag), "d1 ps=%d rssi=%d ch=%d heap=%lu meta=%lu conn=%lu n=%lu read=%lu flash=%lu idle=%lu rpt=%lu end=%lu led=%lu",
+             (int)ps, (int)WiFi.RSSI(), (int)WiFi.channel(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)bp_ota_meta_ms,
+             (unsigned long)(uConn / 1000), (unsigned long)nRead, (unsigned long)(uRead / 1000), (unsigned long)(uFlash / 1000),
+             (unsigned long)(uIdle / 1000), (unsigned long)(uRpt / 1000), (unsigned long)(uEnd / 1000), (unsigned long)bp_ota_frames);
+  } while (0);
+  mbedtls_sha256_free(&sha);
+  free(buf);
+  http.end();
+  delete tls;
+  return ok;
+}
+
+// 連上一組 Wi-Fi：成功回 1；密碼不對回 -1；其他（找不到、逾時）回 0；收到新設定或要收工回 -2
+inline int bp_ota_join(const BPOtaNet& n) {
+  WiFi.disconnect();
+  vTaskDelay(pdMS_TO_TICKS(100));
+  bp_ota_reason = 0;
+  bp_ota_drops = 0;
+  WiFi.begin(n.ssid, n.pass[0] ? n.pass : nullptr);
+  const uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED) {
+    if (bp_ota_stop || bp_ota_reload) return -2;
+    // 核心第一次連失敗會自己再試一次，所以斷兩次才放棄
+    if (bp_ota_drops >= 2 || millis() - t0 > BP_OTA_JOIN_MS) return bp_ota_reason_kind(bp_ota_reason) == 1 ? -1 : 0;
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+  return 1;
+}
+
+static void bp_ota_net_task(void*) {
+  WiFi.persistent(false);                 // 名稱密碼由我們自己存（bpwifi），核心不用再存一份
+  // 關掉 Wi-Fi 省電（核心在 ESP32-S3 預設開著）：開著時每一來一回都要等基地台的下一次廣播，下載 1.2 MB 實機量到 71 秒（2026-12-07）。
+  // 更新模式最多兩分鐘、又是插著電，不用省。要在 mode() 之前設：核心在無線啟動時才套用
+  WiFi.setSleep(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(false);           // 斷線由下面自己處理：重新掃描、照訊號挑
+  const wifi_event_id_t ev = WiFi.onEvent(bp_ota_wifi_event, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  NetworkClientSecure* tls = new NetworkClientSecure();   // 問 meta、回報 progress 共用一條連線（keep-alive，不用每 3 秒重新握手）
+  bp_ota_tls(tls);
+  HTTPClient api;
+  api.setReuse(true);
+  api.setConnectTimeout(BP_OTA_HTTP_MS);
+  api.setTimeout(BP_OTA_HTTP_MS);
+  BPOtaNet nets[BP_OTA_MAX_NETS];
+  uint32_t failSeq = 0;
+  int failTimes = 0;
+  bool reported = false;                   // 這次連上後回報過 waiting 了沒
+  while (!bp_ota_stop && !bp_ota_reboot) {
+    // 1. 拿最新的 Wi-Fi 清單
+    xSemaphoreTake(bp_ota_lock, portMAX_DELAY);
+    const int n = bp_ota_net_n;
+    memcpy(nets, bp_ota_nets, sizeof(BPOtaNet) * n);
+    bp_ota_reload = false;
+    xSemaphoreGive(bp_ota_lock);
+    if (n == 0) { bp_ota_state = BP_OTA_NO_WIFI; bp_ota_nap(1000); continue; }
+    // 2. 掃描，挑附近有的，訊號強的先
+    bp_ota_state = BP_OTA_SCANNING;
+    WiFi.disconnect();
+    const int found = WiFi.scanNetworks();
+    if (bp_ota_stop || bp_ota_reload) { WiFi.scanDelete(); continue; }
+    static char seenName[64][33];
+    static const char* seen[64];
+    static int rssi[64];
+    const int m = found > 64 ? 64 : (found < 0 ? 0 : found);
+    for (int j = 0; j < m; j++) {
+      strncpy(seenName[j], WiFi.SSID(j).c_str(), 32);
+      seenName[j][32] = 0;
+      seen[j] = seenName[j];
+      rssi[j] = WiFi.RSSI(j);
+    }
+    WiFi.scanDelete();
+    int order[BP_OTA_MAX_NETS];
+    const int k = bp_ota_pick(nets, n, seen, rssi, m, order);
+    if (k == 0) { bp_ota_state = BP_OTA_NO_WIFI; bp_ota_nap(3000); continue; }
+    // 3. 一組一組連
+    bool joined = false, badPass = false, again = false;
+    for (int i = 0; i < k && !joined; i++) {
+      bp_ota_state = BP_OTA_CONNECTING;
+      const int r = bp_ota_join(nets[order[i]]);
+      if (r == 1) joined = true;
+      else if (r == -1) badPass = true;
+      else if (r == -2) { again = true; break; }
+    }
+    if (again) continue;
+    if (!joined) { WiFi.disconnect(); bp_ota_state = badPass ? BP_OTA_BAD_PASS : BP_OTA_NO_WIFI; bp_ota_nap(3000); continue; }
+    if (Serial) Serial.printf("[ota] 連上 Wi-Fi「%s」\n", WiFi.SSID().c_str());
+    // 4. 每 3 秒問一次 meta
+    reported = false;
+    bool cloudOk = true;
+    while (!bp_ota_stop && !bp_ota_reload && WiFi.status() == WL_CONNECTED) {
+      const uint32_t t0 = millis();
+      BPOtaMeta meta;
+      int code = -1;
+      String body;
+      if (api.begin(*tls, bp_ota_url("/meta"))) {
+        api.addHeader("X-Babit-Chip", bp_ota_chip);   // 晶片序號的雜湊：置物櫃看到兩塊不同的燈板同時用這個號碼在等，就標成撞號（2026-12-09）
+        code = api.GET();
+        if (code == 200) body = api.getString();
+        api.end();
+      }
+      bp_ota_meta_ms = millis() - t0;
+      if (code != 200 || bp_ota_parse_meta(body.c_str(), &meta) < 0) {
+        if (cloudOk && Serial) Serial.printf("[ota] 連不上置物櫃（%d）\n", code);
+        cloudOk = false;
+        bp_ota_state = BP_OTA_NO_CLOUD;
+      } else {
+        cloudOk = true;
+        bp_ota_state = BP_OTA_WAITING;
+        if (!reported) reported = bp_ota_report(api, tls, BP_OTA_WAITING, 0, "");
+        if (meta.ready && !(meta.seq == failSeq && failTimes >= BP_OTA_TRIES)) {
+          if (Serial) Serial.printf("[ota] 有新程式（第 %lu 份，%lu 位元組），開始下載\n", (unsigned long)meta.seq, (unsigned long)meta.size);
+          bp_ota_busy = true;
+          bp_ota_pct = 0;
+          bp_ota_state = BP_OTA_DOWNLOADING;
+          bp_ota_report(api, tls, BP_OTA_DOWNLOADING, 0, "");
+          bp_ota_frames = 0;
+          bp_ota_hold = true;               // 從這裡到下載結束，燈板只在網路停下來的時候畫
+          bp_ota_sync_frame();              // 先畫好「下載中」這一格
+          char err[96] = "";
+          if (bp_ota_download(meta, api, tls, err, sizeof(err))) {
+            bp_ota_pct = 100;
+            for (int t = 0; t < 3 && !bp_ota_report(api, tls, BP_OTA_DONE, 100, bp_ota_diag); t++) vTaskDelay(pdMS_TO_TICKS(500));
+            if (Serial) Serial.printf("[ota] 換好了（%s），重新開機\n", bp_ota_diag);
+            bp_ota_reboot = true;           // 主程式看到就重開；busy 不放，免得兩分鐘剛好到了先離開
+            break;
+          }
+          if (meta.seq != failSeq) { failSeq = meta.seq; failTimes = 0; }
+          failTimes++;
+          if (Serial) Serial.printf("[ota] 下載失敗（第 %d 次）：%s\n", failTimes, err);
+          bp_ota_hold = false;              // 燈板恢復自己重畫
+          bp_ota_report(api, tls, BP_OTA_FAILED, bp_ota_pct, err);
+          bp_ota_fail_until = millis() + 3000;
+          bp_ota_state = BP_OTA_WAITING;
+          bp_ota_busy = false;
+          bp_ota_idle_from = millis();      // 失敗後重新給兩分鐘，讓老師有時間再送一次
+        }
+      }
+      const uint32_t used = millis() - t0;
+      if (used < BP_OTA_POLL_MS && !bp_ota_nap(BP_OTA_POLL_MS - used)) break;
+    }
+    if (bp_ota_reboot) break;
+  }
+  if (!bp_ota_reboot) {
+    api.end();
+    delete tls;
+    WiFi.removeEvent(ev);
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    WiFi.setAutoReconnect(true);
+  }
+  bp_ota_ended = true;
+  vTaskDelete(NULL);
+}
+
+#ifdef BP_OTA_UPDATER
+// 兩段式的更新程式：ota_0 裡有沒有能開機的作品。映像的開頭（含版本資訊）要讀得到；
+// 被標成壞的（INVALID）不算。被開機程式退回來的（狀態 ABORTED）照樣算能開機：作品一開機就確認自己（見「新程式什麼時候算換好」），
+// 只有剛換上去、開機的那零點幾秒內就重開（斷電、還沒進 setup() 就當掉）才會變成這樣；不能讓燈板從此卡在更新模式，兩分鐘後再試一次
+inline const esp_partition_t* bp_ota_app_part() {
+  return esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, NULL);
+}
+inline bool bp_ota_app_ready() {
+  const esp_partition_t* p = bp_ota_app_part();
+  if (!p) return false;
+  esp_app_desc_t d;
+  if (esp_ota_get_partition_description(p, &d) != ESP_OK) return false;
+  esp_ota_img_states_t st;
+  if (esp_ota_get_state_partition(p, &st) == ESP_OK && st == ESP_OTA_IMG_INVALID) return false;
+  return true;
+}
+// 切到 ota_0 的作品重開（作品一開機就確認自己）。切不過去就重開回更新程式
+inline void bp_ota_boot_app() {
+  const esp_partition_t* p = bp_ota_app_part();
+  const esp_err_t e = p ? esp_ota_set_boot_partition(p) : ESP_ERR_NOT_FOUND;
+  if (Serial) {
+    if (e == ESP_OK) Serial.println("[ota] 切回作品，重新開機");
+    else Serial.printf("[ota] 切不回作品（%s）：重開、留在更新程式\n", esp_err_to_name(e));
+    Serial.flush();
+  }
+  ESP.restart();
+}
+#endif
+
+inline void bp_ota_mode() {
+#ifndef BP_OTA_UPDATER
+  if (!bp_ota_held()) return;
+#endif
+  uint8_t mac[6];
+  esp_efuse_mac_get_default(mac);     // 跟 esptool 印出來的順序一樣
+  bp_ota_pair_code(mac, bp_ota_auto);
+  bp_ota_chip_hash(mac, bp_ota_chip);
+  // 改過的配對碼（BPPAIR，存在 NVS）優先；沒改過就用序號算的
+  const int saved = bp_ota_pair_load();
+  bp_ota_custom = saved >= 0 && saved != atoi(bp_ota_auto);
+  if (bp_ota_custom) { int v = saved; for (int i = 3; i >= 0; i--) { bp_ota_code[i] = (char)('0' + v % 10); v /= 10; } bp_ota_code[4] = 0; }
+  else memcpy(bp_ota_code, bp_ota_auto, 5);
+  char note[40] = "";
+  if (bp_ota_custom) snprintf(note, sizeof(note), "，改過的，原本是 %s", bp_ota_auto);
+#ifdef BP_OTA_UPDATER
+  if (Serial) Serial.printf("[ota] 更新程式：配對碼 %s（%02X:%02X:%02X:%02X:%02X:%02X%s）。兩分鐘內沒有新程式就切回作品（%s）\n",
+                            bp_ota_code, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], note,
+                            bp_ota_app_ready() ? "燈板裡有作品" : "燈板裡還沒有作品：會一直等");
+#else
+  if (Serial) Serial.printf("[ota] 更新模式：配對碼 %s（%02X:%02X:%02X:%02X:%02X:%02X%s）。兩分鐘內沒有新程式就照常跑原本的作品\n",
+                            bp_ota_code, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], note);
+#endif
+  bp_ota_lock = xSemaphoreCreateMutex();
+  bp_ota_net_n = bp_ota_load(bp_ota_nets);
+  if (Serial && bp_ota_net_n == 0) Serial.println("[ota] 燈板裡還沒有存 Wi-Fi：用工具頁的「Wi-Fi 設定」寫進來（老師也可以用 py dev/ota_wifi.py）");
+  const float bright = bp_bright;
+  bp_bright = BP_OTA_DIM;
+  bp_btn_down[0] = bp_btn_raw[0] = true;   // 放開按鈕 1 之後才算「按了一下」，作品不會一開始就收到一次 clicked()
+  const uint32_t t0 = millis();
+  bp_ota_idle_from = t0;
+  if (!bp_ota_flash_mx) bp_ota_flash_mx = xSemaphoreCreateMutex();   // 要在網路的工作開始之前建好
+  xTaskCreatePinnedToCore(bp_ota_net_task, "bp_ota", 16384, NULL, 1, NULL, 0);
+  for (;;) {
+    bp_ota_serial();
+    const int st = (int32_t)(millis() - bp_ota_fail_until) < 0 ? BP_OTA_NO_CLOUD : bp_ota_state;
+    if (!bp_ota_hold || bp_ota_draw_req) {       // 下載中不自己重畫，網路那邊停下來叫了才畫（見 bp_ota_sync_frame）
+      bp_ota_draw(st, millis() - t0, bp_ota_pct, bp_ota_code);
+      bp_ota_show();
+      if (bp_ota_hold) { bp_ota_show(); bp_ota_frames += 2; }
+      bp_ota_draw_req = false;
+    }
+    if (bp_ota_reboot) {
+      bp_ota_draw(BP_OTA_DOWNLOADING, millis() - t0, 100, bp_ota_code);
+      bp_ota_show();
+      delay(300);
+      ESP.restart();
+    }
+    if (!bp_ota_stop && !bp_ota_busy && millis() - bp_ota_idle_from >= BP_OTA_IDLE_MS) {
+#ifdef BP_OTA_UPDATER
+      if (!bp_ota_app_ready()) {        // 沒有作品可以切回去：一直留在更新模式，每兩分鐘重新算
+        bp_ota_idle_from = millis();
+        if (Serial) Serial.println("[ota] 燈板裡沒有能開機的作品，繼續等新程式");
+      } else
+#endif
+      {
+        bp_ota_stop = true;             // 網路那邊會把手上的事做完（最多等一次逾時）、關掉 Wi-Fi 再結束
+        if (Serial) Serial.println("[ota] 兩分鐘都沒有新程式，離開更新模式");
+      }
+    }
+    if (bp_ota_ended) break;
+    delay(20);
+  }
+#ifdef BP_OTA_UPDATER
+  bp_ota_boot_app();                    // Wi-Fi 已經關了：切到 ota_0 的作品重開（不會回來）
+#endif
+  memset(bp_ota_nets, 0, sizeof(bp_ota_nets));
+  bp_ota_stop = false;
+  bp_bright = bright;
+  clear();
+  bp_show();
+}
+#endif
+
 inline void bp_begin() {
   bp_strip.begin();
 #ifdef STRIP
@@ -1732,9 +3145,18 @@ inline void bp_begin() {
   bp_tilt_begin();         // 沒接 IMU 也能正常開機，tilt 改用模擬值
   bp_knob_begin();         // 沒裝旋鈕也能正常開機，knob.value() 固定 0.5
   bp_buttons_begin();
+#ifdef BP_OTA
+  bp_ota_mode();           // 開機按住按鈕 1：更新模式（沒按就直接過）；要在魔杖、互傳打開無線之前，離開時會把 Wi-Fi 關掉
+#endif                     // （兩段式的更新程式 BP_OTA_UPDATER：不用按，一開機就進，不會回到這裡）
+#ifdef BP_OTA_APP
+  bp_ota_app_jump();       // 開機按住按鈕 1：切到更新程式重開（沒按就直接過）
+#endif
   bp_buzzer_begin();       // 看板子上有沒有蜂鳴器（buzzer.ready()）；沒有也照常開機
+#ifdef BP_RADIO
+  bp_radio_begin();        // 魔杖、互傳：打開無線（程式有寫 #define WAND 或 LINK 才有；兩個都寫也只開一次）
+#endif
 #ifdef BP_WAND
-  bp_wand_begin();         // 魔杖：打開無線接收（程式有寫 #define WAND 才有）
+  bp_wand_begin();         // 魔杖：讀名單、在序列埠說在等哪些魔杖
 #endif
 }
 
@@ -1753,6 +3175,10 @@ inline void bp_sense() {
   bp_wand_poll();       // 魔杖：這一格有沒有新的一揮（wand.waved()）
   bp_wand_report();     // ……有的話在序列埠印出魔杖的編號
 #endif
+#ifdef BP_LINK
+  bp_link_poll();       // 互傳：這一格讀得到到現在收到的每一包（link.read()）
+  bp_link_report();     // ……收件匣滿了丟掉的話在序列埠印一行
+#endif
 }
 
 inline float seconds() { return millis() / 1000.0f; }
@@ -1762,6 +3188,10 @@ inline void begin() {
   // 送出的暫存區預設只有 256 位元組，下面又設成「放不進去就丟掉」：一格裡印超過 256 位元組（中文一個字 3 位元組，
   // 一行長一點的訊息就到了）後半段會不見。加大到 2048（要在 Serial.begin() 之前設）
   Serial.setTxBufferSize(2048);
+#ifdef BP_OTA
+  // 更新模式從序列埠收 Wi-Fi 設定（BPWIFI 那一行，十組可能上千個位元組）：收的暫存區預設 256，放不下的會直接丟掉
+  Serial.setRxBufferSize(BP_OTA_LINE_MAX);
+#endif
 #endif
   Serial.begin(115200);
 #if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE

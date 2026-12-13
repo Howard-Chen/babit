@@ -111,6 +111,13 @@ else
   "$GIT" -C "$DEST" checkout -q -f -B "$BRANCH" --track "origin/$BRANCH" || fail "下載程式失敗（git checkout）"
 fi
 
+# 5b. 無線上傳的代碼（2026-12-09 巴特定）：安裝包裡有 ota_code.txt 就複製成 local/ota_code.txt（不進版控，編譯站會讀）。
+#     已經有也蓋過去：新的隨身碟帶的是新的代碼。沒有這個檔就略過（學員之後按「無線上傳」時可以自己輸入）。代碼不印在畫面上
+if [ -f "$PACK/ota_code.txt" ]; then
+  mkdir -p "$DEST/local" && cp -f "$PACK/ota_code.txt" "$DEST/local/ota_code.txt" || fail "複製無線上傳的代碼失敗"
+  say "無線上傳的代碼：從安裝包複製好了"
+fi
+
 # 6. arduino-cli、ESP32 核心 3.3.11、Adafruit NeoPixel：全部從安裝包離線安裝
 AC="$TOOLS/arduino-cli/arduino-cli"
 if ! installed "$TOOLS/arduino-cli"; then

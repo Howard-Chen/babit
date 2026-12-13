@@ -1,6 +1,6 @@
 # Babit — 點陣動畫工具（學員版）
 
-巴比特燈板的動畫創作工具（電子體驗課配套）：學員在工具頁貼上完整的 Arduino 程式，按「▶ 執行」看網頁預覽、按「⚡ 燒錄到板子」放進燈板。
+巴比特燈板的動畫創作工具（電子體驗課配套）：學員在工具頁貼上完整的 Arduino 程式，按「▶ 執行」看網頁預覽、按「USB 上傳」放進燈板（2026-12-06 起，原本叫「⚡ 燒錄到板子」）。
 燈板：ESP32-S3 SuperMini、8×8／16×16 WS2812、麥克風（INMP441）、傾斜感測（QMI8658C）、一顆旋鈕、四顆按鈕、一顆蜂鳴器（用途由學員程式決定）。按鈕 3、4 與蜂鳴器是第三版 PCB（2026-11）加的；第一、二版的板子只有按鈕 1、2，同一份程式照樣能跑（按鈕 3、4 讀到沒按、蜂鳴器不出聲）。
 規格、決議與待做事項見 Obsidian vault：`PRD_巴比特燈板課程工具.md`；實作計畫在 `docs/superpowers/plans/`。
 
@@ -15,6 +15,7 @@
    - `Mac安裝.command` 不再放進隨身碟（macOS 會擋，學員過不了）；檔案和它的測試還留在 `usb/`、`tests/install_mac.sh`
 3. 裝在 `C:\babit`（Mac：`~/babit`），工具鏈在裡面的 `tools/`（不進版控）。電腦要有約 11 GB 空間（裝完約 8.5 GB；安裝程式一開始會先檢查）。安裝包放在電腦硬碟上實測約 2 分鐘，從隨身碟裝視隨身碟速度再多幾分鐘。完成後桌面有 babit 捷徑：按兩下會先自動更新（`git pull`），再啟動編譯站、打開工具頁。
    - Windows 可以選裝在哪一顆硬碟（2026-12-05，上課有學員的 C 槽滿了）：預設 C 槽；電腦有別顆夠裝的本機硬碟時，安裝程式會先問一句「直接按 Enter 裝在 C 槽；要換一顆就輸入代號再按 Enter」。C 槽不夠 11 GB 時預設改成剩最多的那一顆（只有一顆可以裝就不問、直接裝過去並說明）。不裝在隨身碟這類可卸除的磁碟，也不裝在放安裝包的那一顆；以前裝過就回同一個地方、不再問。裝在別顆時是 `X:\babit`，桌面捷徑照樣指過去。要自己指定資料夾：先設 `BABIT_DEST`（英文路徑）再跑一行指令。Mac 一律裝在 `~/babit`
+   - 無線上傳的代碼（2026-12-09）：「babit安裝包」裡放一個 `ota_code.txt`（一行，置物櫃的代碼），安裝程式會複製成安裝資料夾的 `local/ota_code.txt`（不進版控；已經有也蓋過去，換了代碼就換隨身碟上這個檔），學員不用輸入。沒有這個檔就略過；沒用隨身碟裝的學員第一次按「無線上傳」時在工具頁輸入（跟老師要）。代碼不能放進 `usb/` 或任何會進 repo 的地方（離線版是公開的）
    - 隨身碟比學員少：要用的壓縮檔先全部複製到電腦，複製完就顯示「隨身碟用完了，可以拔下來給下一位同學」，解壓縮和第一次編譯在拔掉之後做。安裝程式先把工作位置換到電腦上，兩個雙擊檔也不會再回隨身碟讀自己。
 4. 重裝或補裝：同一行指令再跑一次，已經裝好的部分會略過。
 
@@ -41,9 +42,9 @@ void loop() {                // 每 1/60 秒執行一次，每次畫出「現在
 }
 ```
 
-規則、可用的函式與範例寫在 [AGENTS.md](AGENTS.md)。它就是「給 AI 的說明書」：工具頁「📋 複製給 AI 的說明」複製的就是這份；學員在這個資料夾用本機 AI 時，AI 會自己讀到（Claude Code 經由 CLAUDE.md 引用）。
+規則、可用的函式與範例寫在 [AGENTS.md](AGENTS.md)。它就是「給 AI 的說明書」：工具頁「程式」分頁底部的「📋 複製給 AI 的說明」複製的就是這份；學員在這個資料夾用本機 AI 時，AI 會自己讀到（Claude Code 經由 CLAUDE.md 引用）。
 
-**除錯模式（零件檢查）**：工具頁按「🔧 除錯模式」，編輯區載入「零件檢查」（`firmware/panel_tests/sensors.ino`；程式改過時按取消就保留自己的程式），右邊多一個序列埠文字視窗。還沒接板子時顯示預覽程式的 `Serial` 輸出，燈板預覽縮小留在上面；按 ⚡ 燒錄後自動接上同一個序列埠（Web Serial，115200），顯示板子印出來的文字，已經燒好的板子按「連線板子」。接著板子時，預覽的燈板、旋鈕按鈕那一排都收起來，預覽的蜂鳴器也不出聲（看的、按的、聽的都是板子）。載入時 `PANEL` 換成目前的燈板尺寸；原本的程式有寫 `#define PORT B` 就一起帶過來（接口不對燈板會全黑）。除錯模式開著時切換 8×8／16×16，編輯區換成新尺寸的零件檢查（不是換成範例）；點範例卡片就離開除錯模式——不然「除錯模式」的燈還亮著，按燒錄燒進去的卻是範例（2026-11-24 實機踩到）。
+**除錯模式（零件檢查）**：工具頁範例區右上角按「🔧 除錯模式」（瀏覽器有 Web Serial 才出現），編輯區載入「零件檢查」（`firmware/panel_tests/sensors.ino`；程式改過時按取消就保留自己的程式），右邊多一個序列埠文字視窗。還沒接板子時顯示預覽程式的 `Serial` 輸出，燈板預覽縮小留在上面；按 ⚡ 燒錄後自動接上同一個序列埠（Web Serial，115200），顯示板子印出來的文字，已經燒好的板子按「連線板子」。接著板子時，預覽的燈板、旋鈕按鈕那一排都收起來，預覽的蜂鳴器也不出聲（看的、按的、聽的都是板子）。載入時 `PANEL` 換成目前的燈板尺寸；原本的程式有寫 `#define PORT B` 就一起帶過來（接口不對燈板會全黑）。除錯模式開著時切換 8×8／16×16，編輯區換成新尺寸的零件檢查（不是換成範例）；點範例卡片就離開除錯模式——不然「除錯模式」的燈還亮著，按燒錄燒進去的卻是範例（2026-11-24 實機踩到）。
 
 板子的 `begin()` 把 USB 序列埠的送出等待關掉（沒人讀時 `Serial.print` 不會讓動畫頓），送出的暫存區加大到 2048 位元組：預設只有 256，放不進去的就丟掉，一格裡印兩三行中文（一個字 3 位元組）後半段就不見了。
 
@@ -111,6 +112,9 @@ station/
   thumb.js               把預覽模組跑成卡片縮圖（28 格 sprite，每格 0.1 秒）
   load_module.js         在 node 裡載入預覽模組（只給官方範例的縮圖產生與測試用；學員的程式不能在 node 裡跑，見「安全」）
   app.html               工具頁
+  ota.js                 無線上傳（試做）編譯站那一側：設定（置物櫃網址與代碼）、分割表、USB 上傳的兩段式映像、更新程式的鍵、送進置物櫃（約定在 docs/ota-mvp-contract.md）
+  updater/               repo 附的更新程式（無線上傳兩段式，燈板 factory 分割裡那一份；8×8、16×16 各一份＋ manifest.json）：
+                         學員的電腦不用現編。函式庫一改就要重編：node dev/build_updater.js（station/test_updater_bundle.js 會擋）
   run_station.ps1        啟動編譯站 → http://localhost:8930
   vendor/esptool-bundle.js  esptool-js 0.5.7（本地資產，含 UsbJtagSerialReset）
   test_*.js              驗收測試（見下方「測試」）
@@ -146,17 +150,18 @@ bridge/                  ── Art-Net 橋（本地展示用，與編譯站分�
 | POST | `/compile/firmware` | 學員的 .ino → arduino-cli → `{ok, key, ms, size}`；`GET /firmware/<key>` 取韌體。一次編一個；`?bg=1`＝工具頁的背景預編：排隊中的作廢、正在編的也停掉（同一段程式、或排隊中的燒錄要用它時不停）；燒錄送的不帶 bg。固定在 `station/tmp/<連接埠>/fw/sketch` 編，arduino-cli 一直沿用同一個建置資料夾（147：每份約 18 秒，舊版約 35 秒） |
 | GET | `/examples?size=8` | 範例清單 `[{id, title, desc, category, mine, thumb}]`（依分類排好，「我的範例」在最後；`mine`＝學員自己的） |
 | GET | `/example?id=…` | 範例原始碼 |
-| PUT | `/example?id=…` | 存回學員自己的範例（內容＝程式；工具頁「💾 存回」、Ctrl+S）。只限「我的範例」，官方範例 403，PANEL 跟範例尺寸不符 400 |
-| DELETE | `/example?id=…` | 刪除學員自己的範例（工具頁「🗑 刪除」，先問、程式留在編輯區）。只限「我的範例」 |
+| PUT | `/example?id=…` | 存回學員自己的範例（內容＝程式；工具頁分頁列右邊的「存回」、Ctrl+S）。只限「我的範例」，官方範例 403，PANEL 跟範例尺寸不符 400 |
+| DELETE | `/example?id=…` | 刪除學員自己的範例（工具頁自己的範例卡片右上角的 🗑，先問；刪的是目前的作品時程式留在編輯區）。只限「我的範例」 |
 | GET | `/thumb?id=…` | 縮圖 PNG：官方範例用旁邊的 .png；其他的是工具頁上傳過的（存在 `station/cache/`），沒有就回 404。編譯站自己不算縮圖（見「安全」） |
 | PUT | `/thumb?id=…&k=…` | 工具頁上傳算好的縮圖（內容＝PNG，上限 200 KB）。`k` 是清單給的 `thumbKey`（程式內容＋函式庫的雜湊）：程式改過就不收（409）；尺寸要是「燈板格數×28」寬、「燈板格數」高 |
-| POST | `/examples` | 新增範例 `{size, name, code, overwrite?}` → 存到 `examples/<尺寸>/我的範例/<name>.ino` |
+| POST | `/examples` | 新增範例（工具頁「存成我的範例」「另存」）`{size, name, code, overwrite?}` → 存到 `examples/<尺寸>/我的範例/<name>.ino` |
 | POST | `/export/arduino?name=…&title=…` | 內容＝程式 → zip：Arduino IDE 可以直接開的資料夾（`<name>/<name>.ino`＋`BatoPixel.h`＋`src/Adafruit_NeoPixel/`＋`README.txt`）。`name` 只能英數字、底線、點、減號（Arduino 的規定），沒給就自動編號；`title`（可省略）是作品名稱，寫進 `README.txt`，不能當範例名稱的就略過；程式格式不對、`name` 不合規定回 400 `{ok:false, error}` |
 | POST | `/import/arduino` | 內容＝zip → `{ok, code, title, size, folder}`：找出跟資料夾同名的 `.ino`，作品名稱取 `README.txt` 的「作品名稱：」（沒有就取程式第一行的註解，再沒有用資料夾名稱），尺寸取 `#define PANEL`。只讀不存，上限 2 MB；不能匯入回 400 `{ok:false, error}`（中文原因）。存成範例由工具頁再呼叫 `POST /examples`（同名就加編號，不覆蓋） |
 | POST | `/examples/check` | 只檢查 `{size, name, code}` 能不能存成範例（名稱、燈板尺寸），不存 → `{ok, name, code}` 或 400 `{ok:false, error}`。雲端版的工具頁把範例存進瀏覽器之前用，規則跟 `POST /examples` 同一份 |
 | GET | `/ai-guide` | AGENTS.md 的內容 |
 | GET | `/debug-sketch` | 除錯模式的「零件檢查」程式（`firmware/panel_tests/sensors.ino`） |
 | GET | `/version` | 現在是哪個部署目標、哪一版 `{target, label, source, dirty, date}`（`target.js`）。工具頁標題旁邊顯示，例如「雲端版 · 842d964 · 2026-11-20」 |
+| GET | `/handoff` | 雲端版、設了 `BATOPIXEL_PUBLIC_URL` 才有（2026-12-13）：舊網址（通道的網域）存在瀏覽器裡的範例（IndexedDB `babit`）與草稿（`babit.draft`），用 `postMessage` 只傳給 `BATOPIXEL_PUBLIC_URL` 的網站。`Content-Security-Policy: frame-ancestors <那個網站>`，只讀不刪。這時 `/version` 多一個 `handoff`（這一頁的網址），工具頁在新網址第一次打開、自己還沒有資料時用隱藏的 iframe 載入 |
 
 雲端版不一樣的地方：`POST /examples`、`PUT`／`DELETE /example`、`PUT /thumb` 一律回 403（不存任何人的東西），`/examples` 只列官方範例；GET、HEAD 以外的請求要帶 `X-Babit-Code`（課堂代碼），沒帶或不對回 401 `{ok:false, needCode:true, error}`；編譯請求帶 `X-Babit-Client`（工具頁隨機產生的代號）就每個人各排各的，韌體的結果多一個 `slot`（用了第幾個槽）；一個人排隊超過 8 份回 `{ok:false, busy:true, error}`；編譯要等的時候回應會先送空白（JSON 前面的空白不影響解析）。
 
@@ -178,14 +183,23 @@ bridge/                  ── Art-Net 橋（本地展示用，與編譯站分�
 
 ### 雲端版
 
-整班共用一台主機上的編譯站，學員用瀏覽器開網址就能用，不用安裝。只在上課日開（當天開主機、下課刪掉）。跟離線版不一樣的地方：
+整班共用一台主機上的編譯站，學員用瀏覽器開網址就能用，不用安裝。只在上課日開（當天開主機、下課停機）。跟離線版不一樣的地方：
 
 - **不存任何人的東西**：自己的範例存在學員瀏覽器的 IndexedDB（工具頁的 `browserStore`；離線版是 `serverStore`，存到 `examples/<尺寸>/我的範例`），縮圖也是。名稱與燈板尺寸的檢查還是問編譯站（`POST /examples/check`），兩邊規則同一份。換電腦、換瀏覽器、清除網站資料就看不到——要帶走用「⬇ 匯出 Arduino 資料夾」。
 - **草稿自動存**：編輯區的程式隨時存一份在瀏覽器（localStorage `babit.draft`），重新整理、不小心關掉分頁再開都還在。
 - **課堂代碼**：編譯、匯出、匯入要帶（`BATOPIXEL_CLASS_CODE`）；工具頁被擋下時問一次、記在瀏覽器，老師給的網址後面加 `#c=代碼` 就不用問。看頁面與官方範例不用代碼。
 - **整班同時用**：韌體同時編好幾份（`BATOPIXEL_FW_SLOTS`，每個槽有自己的建置資料夾 `tmp/<連接埠>/fw-slot<N>`）、預覽也可以（`BATOPIXEL_PREVIEW_SLOTS`）；每個人同時只編一份、輪流、排隊最多 8 份；編太久的程式停掉（預覽 20 秒、韌體 90 秒，離線版是 120／180 秒）；編好的韌體留 64 份（離線版 6 份）。
-- **對外**：`BATOPIXEL_BIND=0.0.0.0`、`BATOPIXEL_ORIGINS=https://對外的網址`（Host 與 Origin 都要對）。容器不開連接埠，只經過 Cloudflare Tunnel；編譯站那個容器接的是內部網路，連不到外面。
-- 開頁就檢查瀏覽器能不能燒錄（要電腦上的 Chrome 或 Edge）；不連 127.0.0.1 的 Art-Net 橋。
+- **對外**：`BATOPIXEL_BIND=0.0.0.0`、`BATOPIXEL_ORIGINS=https://online.bato.tw`（通道的網址，Host 與 Origin 都要對）。容器不開連接埠，只經過 Cloudflare Tunnel；編譯站那個容器接的是內部網路，連不到外面。
+- **網址**（巴特 2026-12-13）：學員打的是 `https://bato.tw/babit/online/`（`BATOPIXEL_PUBLIC_URL`，compose 預設就是它），網址列一直是這個。官網的 Worker（`D:\CSH\CODE\bato-site` 的 `src/online.js`，上游設定是 `wrangler.toml` 的 `BABIT_ONLINE_UPSTREAM`）把 `/babit/online/…` 去掉前綴轉到通道的網址，請求帶 `X-Babit-Via: bato.tw`、Origin 是 `https://bato.tw`；主機沒開時 Worker 回「線上版只在上課時開放」。所以工具頁連編譯站的網址一律是相對路徑（`station/test_ui_prefix.js` 在學 Worker 的假代理後面做一輪所有動作，確認沒有請求從根目錄開始）。編譯站：`BATOPIXEL_PUBLIC_URL` 的網站只當 Origin 收、不當 Host 收（`gate.js`）；直接開通道網址的工具頁（沒有 `X-Babit-Via`）302 到它，API 與主機自己（localhost）的健康檢查不轉；工具頁帶 noindex。舊網址 `babit.bato.tw/online`（babit-links 那個 Worker）301 到新網址。`X-Babit-Via` 誰都能自己加，只拿來決定要不要轉址，不是把關。
+- **跟官網共用瀏覽器的儲存空間**：所以 (1) 預覽在沙箱裡執行、編譯站也擋學員夾帶的 JavaScript（見「安全」）；(2) 工具存在瀏覽器的名稱一律 `babit.` 開頭（`babit.size`、`babit.client`、`babit.classCode`、`babit.strip`、`babit.buzzMuted`、`babit.pair`、`babit.pairBatch`、`babit.thumbFail`、`babit.draft`、`babit.exportSeq`、`babit.handoffDone`），IndexedDB 叫 `babit.tool`；官網用 `bato-no-track`、`bato-hero-params-v14`，說明書用 `babit-panel`、`babit-manual-os`。2026-12-13 改名的：`babit-buzz-muted` → `babit.buzzMuted`（離線版記過的舊名稱開頁時搬過來）、IndexedDB `babit` → `babit.tool`（只有雲端版用，舊網址的由交接頁 `/handoff` 搬）。
+- 不連 127.0.0.1 的 Art-Net 橋。（瀏覽器沒有 Web Serial、也沒開無線上傳時開頁就提醒要用電腦上的 Chrome 或 Edge；這一條三個版本都一樣）
+- **歐巴助教**（2026-12-06 起；規格在 vault「PRD_巴比特線上版改版_歐巴助教與手機版」）：課堂上的 AI 助教，用巴特 Claude 方案附的 API 額度寫程式。只有一個代碼（2026-12-06 起）：學員帶著課堂代碼打開工具頁（`https://babit.bato.tw/online#c=代碼`，或瀏覽器記過），而且老師打開了歐巴助教，就出現分頁「程式／歐巴助教」，全班都有；離線版沒有。學員跟歐巴說要做什麼，歐巴改編輯區目前的程式，回來的程式直接放進編輯區並執行（不貼在對話裡）；編譯失敗自動帶錯誤訊息回去修一次。對話跟著目前的作品（2026-12-08 改版）：最上面寫「正在改：〈作品名稱〉」，換作品（點另一張範例卡片或「空白作品」）時對話重新開始（改過還沒存先問一次），分頁裡有「↻ 重新開始對話」；送給歐巴的是學員這一句、目前的程式、尺寸、作品名稱與最近幾句對話。歐巴改完不會蓋掉範例，要留下來按「存成我的範例」（自己的範例按「存回」）。手機上歐巴改完畫面捲回最上面的預覽。
+  - 歐巴助教是另一個容器 `oba`（`cloud/oba/server.js`，官方 Anthropic SDK，模型 `claude-opus-5-5`、effort medium、結構化輸出 `{ reply, code }`、被拒答時 `fallbacks: "default"`）：編譯站的容器連不到外面，所以不放在編譯站。工具頁送 `POST /oba/chat`（照舊要課堂代碼），編譯站在主機內部轉給 `BATOPIXEL_OBA_URL`（compose 設 `http://oba:8950`），持續送空白到回答回來；只轉學員代號（課堂代碼、舊版工具頁送的歐巴代碼都不轉）。只有雲端版會轉（離線版、開發版設了也不用）。`GET /oba/status` 回 `{ enabled }`：有金鑰而且老師打開了；工具頁開頁時、切回分頁時各問一次
+  - 金鑰（`BABIT_CLAUDE_KEY`，Console 專用工作區 `babit-class`，每月上限 US$50）寫在主機的 `cloud/.env`，只進 `oba` 容器；沒填就不開，其他照常。同一個人一次只處理一個請求，不限次數。主機的紀錄（`docker compose logs oba`）每問一次一行，有花多少錢；問答（不含程式）另外一天一個檔記在 volume 的 `/data/log`（不告訴學員；下載：`sudo docker compose cp oba:/data/log ./oba-log`）
+  - **開關**（巴特 2026-12-06）：容器一直開著，老師打開才能用。上課時按 `dev/oba_on.bat`（主機關著就先開機）、下課按 `dev/oba_off.bat`：用 `gcloud` 問主機 IP，`ssh -i ~/.ssh/babit_gcp` 進去在容器裡跑 `node switch.js on／off`（`status` 只看）。狀態在 volume `oba-data` 的 `/data/state.json`（`cloud/oba/state.js`），每個請求都重新讀，不用重開容器。忘了關的話打開 10 小時後自動關；主機關機再開（開機代號不同）也算關掉
+  - **每堂課的上限**：`.env` 的 `BABIT_OBA_BUDGET_USD`（US$，沒填 15）。打開到關掉算一堂，每次打開從 0 算；每問一次把花費加進狀態檔，到上限就不再問 Claude，回「這堂課歐巴助教的額度用完了，請找老師…」，工具其他功能照常。同時在問的人可能讓花費稍微超過上限（最多幾個問題的錢）。老師在本機控制台改過的上限存在狀態檔（`switch.js budget`），優先於 `.env`，下一堂沿用
+  - **本機控制台**（巴特 2026-12-10）：桌面 ObaConsole（`dev/oba_console.bat` → `dev/oba-console/server.js`，只聽 `http://127.0.0.1:8988`）。開／關、這堂課的花費與上限（進度條、幾點自動關）、改上限、每位學員（#1、#2…依這堂第一次發問的順序）問了幾次、成功幾次、花多少、點進去看對話、以前各堂課。對主機的動作都在這個服務裡用 `gcloud`／`ssh` 跑（主機上的指令只在 `remoteCommand()` 組，參數先驗過）。主機上：`switch.js` 多了 `budget`、`dump`、`--json`；每次開、關、改上限記一行在 `/data/sessions.jsonl`，問答紀錄每行多了 `s`（哪一堂＝打開的時間），`/data/id` 是這份資料的代號。每次打開頁面、按重新整理都把主機的紀錄補到本機 `local/oba-logs/`（只補新的、完整的行；主機重建＝新代號，從頭接在後面），頁面上的歷史以本機備份為準。主機關著就顯示「主機關著」和開機按鈕
+  - 開發：`cd cloud/oba && npm ci` 裝 SDK（`node_modules` 不進版控，映像建的時候自己裝）
 
 在開發機測雲端模式不用容器：`BATOPIXEL_TARGET=cloud BATOPIXEL_CLASS_CODE=test BATOPIXEL_PORT=8950 node station/server.js`（設定不對會直接說明並結束：雲端版沒設課堂代碼、對外的網址寫錯）。`node station/test_cloud.js`、`node station/test_ui_cloud.js` 就是這樣自己開編譯站測的。
 
@@ -194,7 +208,7 @@ bridge/                  ── Art-Net 橋（本地展示用，與編譯站分�
 ```
 bash cloud/build.sh                  用 HEAD 建 babit-cloud:<commit 前 7 碼>（只收已經 commit 的內容；映像裡寫入版本檔）
 bash cloud/build.sh --pack           不建，打包成 babit-cloud-<7 碼>.tar.gz：傳到雲端主機解開，在那裡 docker build
-cd cloud && cp env.example .env      填映像版本、對外的網址、課堂代碼、Cloudflare 通道的金鑰
+cd cloud && cp env.example .env      填映像版本、通道的網址、課堂代碼、Cloudflare 通道的金鑰（學員打的網址預設 https://bato.tw/babit/online/）
 docker compose up -d                 啟動；docker compose logs -f station 看每一份編譯等多久、編多久
 ```
 
@@ -252,15 +266,46 @@ node station/test_ui.js                 工具頁操作，含四顆按鈕與蜂�
                                         燒完送重開訊號的順序（假的 esptool-js，不需要板子）、匯出 Arduino 資料夾與匯入 zip（puppeteer，預設借 D:/CSH/Design 的；BATOPIXEL_PUPPETEER 可改）
 node station/test_ui_strip.js           工具頁的燈條預覽：預設收著、程式有燈條時鈕上的提示、展開後一直線的排法與顏色、亮度、
                                         300 顆折成幾排、開關狀態記得住、除錯模式不顯示（puppeteer）
+node station/test_status_pill.js        工具頁的狀態標籤（純函式，不用編譯站）：六種狀態的字、顏色、圖示，韌體編譯與無線上傳的進度怎麼對到標籤
+node station/test_ui_revamp.js          工具頁 2026-12-08 改版的版面（自己開開發版的編譯站 8926；雲端版、無線上傳、歐巴助教在瀏覽器裡假造）：
+                                        電腦版的排法與狀態標籤、窄視窗換行、空白作品、存成我的範例／存回／卡片上的刪除、手機直式兩頁、
+                                        沒有 Web Serial 只剩無線上傳、配對碼只問一次、歐巴助教的對話跟著作品（puppeteer；REVAMP_SHOTS=資料夾 順便截圖）
+node station/test_ui_midwidth.js        工具頁在中間寬度的版面（自己開開發版的編譯站 8928）：寬 720–1400 各種狀態（一般、配對碼／代碼輸入框、
+                                        編譯失敗、歐巴助教、Wi-Fi 設定、除錯模式）沒有橫向捲動、按鈕不重疊不折行、程式區夠高、打開輸入框時其他元件不動
+                                        （puppeteer；MID_SHOTS=資料夾 每個寬度每種狀態截一張）
+node station/test_ui_wifi.js            工具頁的「Wi-Fi 設定」（自己開開發版的編譯站 8927；假的 Web Serial，不碰真的序列埠）：什麼時候出現、
+                                        打開時其他元件不動、密碼遮住、加一組／拿掉／最多 10 組、送出去的 BPWIFI+（115200、每段 64 位元組、中文寫成 \u）、
+                                        沒回答每 3 秒重送、成功與失敗的訊息、成功後清掉輸入、燈板裡有哪幾組與全部清掉、密碼不留下來（puppeteer；REVAMP_SHOTS=資料夾 順便截圖）
+（無線上傳（試做）：約定在 docs/ota-mvp-contract.md）
+node preview/test_ota.js                燈板那一側的純函式（不需編譯站）：配對碼、更新模式的畫面、序列埠的 Wi-Fi 指令（BPWIFI、BPWIFI+、BPWIFI?、BPWIFI-）、置物櫃回應
+node station/test_ota.js                編譯站那一側的邏輯（不需編譯站）：設定怎麼讀（兩段式預設開著、沒有代碼不能送）、分割表、USB 上傳的映像、更新程式的鍵
+node station/test_updater_bundle.js     repo 附的更新程式跟現在的函式庫對得上（不需編譯站；對不上就跑 node dev/build_updater.js 重編、提交 station/updater/）
+node station/test_ota_nocode.js         學員版（有網址、沒有代碼）：自己開編譯站 8958，USB 上傳照樣三段、用 repo 附的更新程式不現編、/ota/send 說沒有代碼
+node station/test_ota_code.js           學員輸入代碼（POST /ota/code）：自己開編譯站 8923 與假的置物櫃 8924；對／錯／連不上、對了才寫進代碼檔、
+                                        啟動時讀 local/ota_code.txt、代碼寫在環境變數時不問
+node station/test_ota_code_ui.js        工具頁的代碼輸入框（自己開編譯站 8925，/ota/… 在瀏覽器裡假造）：沒有代碼時「無線上傳」照樣出現、
+                                        第一次按先問代碼、對／錯／連不上的訊息、點開時其他元件不動、代碼不留在頁面上、雲端版不出現（puppeteer）
 （以下自己另開雲端模式的編譯站再關掉，連接埠 8945–8949，不用先啟動）
 node station/test_cloud.js              雲端模式的編譯站：/version、對外網址與課堂代碼的把關、不寫主機的資料夾、三個槽同時編、
                                         排隊上限、編太久準時停掉（連同編譯器的子程序）、設定不對就不啟動
 node station/test_ui_cloud.js           雲端版的工具頁：版本顯示、課堂代碼、範例存在瀏覽器（重新整理還在、別人看不到、主機沒多出檔案）、
                                         草稿自動存、匯入匯出、不能燒錄的瀏覽器開頁就提醒（puppeteer）
+node station/test_ui_prefix.js          工具頁放在 /babit/online/ 底下（自己開雲端模式的編譯站 8914 與學 Worker 的假代理 8915）：載入、執行、編譯、
+                                        USB／無線上傳、歐巴助教、匯出入、範例、除錯模式，沒有一個請求從根目錄開始；舊網址存的範例與草稿搬過來
+node station/test_ui_sandbox.js         預覽在沙箱裡（自己開編譯站 8912、探針伺服器 8913）：碰不到工具頁、送不出帶 cookie 的請求、卡住只停預覽；
+                                        官方範例都跑得動、麥克風（Chrome 的假麥克風）、測試音、蜂鳴器、傾斜都接得到
+node station/test_preview_guard.js      預覽不執行學員夾帶的 JavaScript：EM_ASM、EM_JS、emscripten_run_script、巨集與字串拼接、網頁功能都回編譯錯誤；
+                                        官方範例與一般 C 函式照常編得過（要先開編譯站）
+（歐巴助教：自己開假的 Claude API／假的歐巴助教，不用金鑰、不花錢；連接埠 8951–8957、8971–8972）
+node cloud/oba/test_oba.js              歐巴助教本身（先在 cloud/oba 跑 npm ci）：歐巴代碼、送給 Claude 的內容（模型、說明書快取、目前的程式、
+                                        對話、結構化輸出、fallbacks）、拒答與額度用完的訊息、同一個人一次一個、紀錄檔不存程式
+node station/test_oba_proxy.js          編譯站轉給歐巴助教：有沒有開、課堂代碼照樣把關、轉過去的內容與標頭、等很久時送空白、連不上
+node station/test_ui_oba.js             工具頁的歐巴助教：帶課堂代碼才出現、分頁、對話跟著作品（正在改、重新開始對話、換作品）、送出的內容、
+                                        程式放進編輯區並執行、編譯失敗自動修一次、代碼不對再問（puppeteer）
 （情境測試：需要桌面的 babit安裝包與開發機的 git、node，各跑幾分鐘；147 上安裝包在 `桌面\Babit巴比特\Babit隨身碟\babit安裝包`，上一層就是隨身碟最上層的樣子）
-powershell -ExecutionPolicy Bypass -File tests\install_win.ps1    安裝程式：下載失敗後重跑、解壓到一半、中文帳號、一行指令、選裝在哪一顆硬碟（d1，假的磁碟清單）、照提示中途拔隨身碟（subst 模擬；加 u3 另做一次全新安裝，約 8 GB）
+powershell -ExecutionPolicy Bypass -File tests\install_win.ps1    安裝程式：下載失敗後重跑、解壓到一半、中文帳號、一行指令、選裝在哪一顆硬碟（d1，假的磁碟清單）、照提示中途拔隨身碟（subst 模擬；加 u3 另做一次全新安裝，約 8 GB）、隨身碟的 ota_code.txt（k1）
 powershell -ExecutionPolicy Bypass -File tests\launcher_win.ps1   啟動器：更新到自己的新版、編譯站啟動失敗時視窗留著
-bash tests/install_mac.sh                                         Mac 安裝程式與啟動器（在 Git Bash 用假的安裝包模擬，含中途拔隨身碟、沒裝 Rosetta 自己裝、從管線讀進來、只下載到一半）
+bash tests/install_mac.sh                                         Mac 安裝程式與啟動器（在 Git Bash 用假的安裝包模擬，含中途拔隨身碟、沒裝 Rosetta 自己裝、從管線讀進來、只下載到一半、隨身碟的 ota_code.txt）
 ```
 
 ## 範例
@@ -268,8 +313,8 @@ bash tests/install_mac.sh                                         Mac 安裝程�
 - `examples/8x8/`、`examples/16x16/`：子資料夾＝分類（工具頁分組顯示，開頭的編號 `1_` 不顯示），`.ino` 檔名＝卡片標題（開頭的編號 `01_` 不顯示）。
 - 卡片上只有縮圖和標題，每一組排成兩排（由上而下、再往右）；檔頭：`// @desc 一句話`＝卡片的說明，滑鼠移到卡片上才看得到；`// @loop 秒數`＝縮圖取的循環長度（預設 2.8）。
 - 新增官方範例：放進分類資料夾 → `node examples/build_thumbs.js`（在旁邊產生同名 .png）→ `node examples/test_examples.js`。不必改編譯站或頁面。
-- `我的範例/`：學員用「＋ 新增範例」存的（或 AI 直接寫進去的），不進版控，縮圖由工具頁算（見「安全」）。官方範例不要直接改，改了 `git pull` 會衝突。
-- 官方範例兩種尺寸各六個：`1_基本` 彩虹流動、小綠人、英文跑馬燈（16×16 是中文跑馬燈）、生命遊戲，`2_感測器` 沙漏番茄鐘、FFT 頻譜。彩虹、沙漏、頻譜的 8×8 與 16×16 是同一份程式，只差 `PANEL` 那一行。16×16 的 `2_感測器` 另外多一個煎荷包蛋（2026-11-24：巴特的每週作品 `babit-project\04_煎荷包蛋.txt` 原封不動；燈板平放當平底鍋，傾斜蛋會流、用力甩翻面；亮度 0.075＝接電腦和接充電器一樣亮，預覽另用 0.45；它不是循環的動畫，縮圖每 2.8 秒會跳一下）。
+- `我的範例/`：學員用「存成我的範例」存的（或 AI 直接寫進去的），不進版控，縮圖由工具頁算（見「安全」）。官方範例不要直接改，改了 `git pull` 會衝突。
+- 官方範例兩種尺寸各六個：`1_基本` 彩虹流動、小綠人、英文跑馬燈（16×16 是中文跑馬燈）、生命遊戲，`2_感測器` 沙漏番茄鐘、FFT 頻譜。彩虹、沙漏、頻譜的 8×8 與 16×16 是同一份程式，只差 `PANEL` 那一行。16×16 的 `2_感測器` 另外多一個煎荷包蛋（2026-11-24：巴特的每週作品 `babit-project\04_煎荷包蛋.txt` 原封不動；燈板平放當平底鍋，傾斜蛋會流、用力甩翻面；亮度 0.075＝接電腦和接充電器一樣亮，預覽另用 0.45；它不是循環的動畫，縮圖每 2.8 秒會跳一下）。16×16 另有 `4_遊戲` 音高闖關（2026-12-08 巴特定成官方範例：每週作品 `babit-project\08_音高闖關.txt` 原封不動；對著燈板唱歌，球跟著音高上下，要用 `audio.pitch()`）。`4_遊戲` 另有五行接力球（2026-12-09 巴特要放進範例；體驗會的多片燈板遊戲，用燈板互傳 `#define LINK`）：8×8 的「五行接力球」是學員燈板，16×16 的「五行接力球主控板」是主控板，程式來源是 `D:/CSH/CODE/wuxing-relay` 的 `wuxing_board.ino`、`wuxing_console.ino`；只有一片、收不到主控板時學員燈板會自己玩。`4_遊戲` 還有忍者對決（2026-12-09 巴特要放進範例；225 上開發的雙人反應遊戲，8×8、16×16 是同一份程式只差 `PANEL` 那一行，板子轉成 USB 朝上玩，四顆按鈕兩人對打、只有兩顆按鈕就跟電腦打；設計過程與巴特定的規則在 vault「忍者對決交接_225.md」，改規則兩份要一起改）。
 - `3_聖誕`（2026-11-27，只有 16×16）：聖誕花圈、聖誕煙囪，巴特的每週作品 `babit-project\05_聖誕花圈.txt`、`07_聖誕煙囪.txt` 原封不動（掛在門上：開門、敲門拍手、按鈕 1／3 演一次，2／4 開關聲音，按住按鈕 1 五秒輪播；接 B 的 60 顆燈條）。沒有讀旋鈕，範例驗收不驗「旋鈕有作用」；傾斜只拿來偵測開門，不驗重心。每週作品那邊再改的話，要覆蓋 `examples/16x16/3_聖誕/` 的檔案、重跑 `examples/build_thumbs.js`，不要再同步到「我的範例」（會出現兩張同名卡片）。
 - 16×16 的範例都在程式裡用 `brightness()` 調暗（燈是 8×8 的四倍，預設 0.6 太刺眼）：彩虹、沙漏、頻譜 0.24，中文跑馬燈、小綠人 0.12（接充電器時燈條亮度約 38、19），生命遊戲 0.55（畫面大多是暗的）；接電腦時因為上面「程式自己調暗」的規則，還是 12，看得清楚；學員要亮一點就把 `BRIGHT` 調大。
 - 小綠人是 17 格的逐格動畫（行人號誌的走路動畫，照巴特給的參考圖逐格描出來）：16×16 每排一個 16 位元的數；8×8 是把 16×16 每 2×2 格縮成一格、每格一個 0–4 的亮度數字。還沒按按鈕 1 時小綠人照旋鈕的速度走（平常 1.5 秒走兩步，旋鈕 0.5～1.5 倍）；按鈕 1 開始號誌循環：綠燈倒數 15 秒（不管旋鈕，從平常的速度越走越快、最後 2 倍；最後 8 秒一閃一閃，一開始慢、越接近 0 越快）→ 紅燈倒數 5 秒（正面的小紅人）→ 綠燈倒數 …，再按就從頭。按鈕 2 切換小綠人燈與倒數數字燈（七段數字，綠燈黃字、紅燈紅字；還沒按按鈕 1 時停在 15；數字放在畫面中間，十位的 1 只佔一欄）。兩片燈板一片小綠人燈、一片數字燈，同時按按鈕 1 就組成一座號誌（`START_DIGITS` 改 true＝開機就是數字燈）。這個範例的按鈕 2 不是換顏色。
@@ -278,7 +323,7 @@ bash tests/install_mac.sh                                         Mac 安裝程�
 
 ## 匯出 Arduino 資料夾／匯入 zip
 
-- 用途：學員不用 Babit 工具，回家用 Arduino IDE 也能上傳自己的程式。工具頁範例區的「⬇ 匯出 Arduino 資料夾」把編輯區的程式打包成 zip；「⬆ 匯入 zip」把這種 zip 放回來變成「我的範例」。
+- 用途：學員不用 Babit 工具，回家用 Arduino IDE 也能上傳自己的程式。工具頁「程式」分頁底部的「⬇ 匯出 Arduino 資料夾」把編輯區的程式打包成 zip；範例區右上角的「⬆ 匯入 zip」把這種 zip 放回來變成「我的範例」（手機的窄畫面這兩顆都不放）。
 - zip 照 Arduino 的草稿規格：`<名稱>/<名稱>.ino`（主檔一定要跟資料夾同名）、`BatoPixel.h`、`src/Adafruit_NeoPixel/`（燈條函式庫原始碼，學員不用另外裝函式庫）、`README.txt`（Arduino IDE 的設定與步驟）。不提供單獨的 `.ino` 下載：少了函式庫，Arduino IDE 編不過。
 - 名稱只能用英數字（Arduino 的規定），所以自動編號 `babit_月日_序號`：序號記在瀏覽器的 localStorage（`babit.exportSeq`），同一天從 01 開始，成功才佔號。
 - 作品名稱：匯出時工具頁把目前那張範例卡片的名稱一起送出（`?title=`），寫在 `README.txt` 第二行「作品名稱：…」。只在「編輯區的程式就是這張卡片」時才帶：自己的範例（改到一半也算）、或原封不動的官方範例；在官方範例上改過、或整段貼上別的程式就不帶。匯入時依序取 `README.txt` 的作品名稱 → 程式第一行的註解（`// 名稱`）→ 資料夾名稱（太長截到 40 字）→「匯入的作品」，每一個都先去掉前後空白、要能當範例名稱才採用。同名的已經有了就加編號（先截短再加，不會超過 40 字；截短不會把表情符號切成一半），不覆蓋。
@@ -343,6 +388,8 @@ bash tests/install_mac.sh                                         Mac 安裝程�
 編譯站只綁 127.0.0.1，但學員的瀏覽器同時也在逛別的網站，學員也會貼上、匯入不是自己寫的程式，所以有這幾條規矩（`station/test_security.js`、`station/test_sketch_prep.js`）：
 
 - **編譯站不執行學員的程式**。編譯出來的預覽模組可以夾帶任意 JavaScript（`EM_ASM`、`EM_JS`、`emscripten_run_script`、手寫 `em_js` 區段都編得過），在 node 裡載入等於讓它在這台電腦上執行任意指令。所以沒有官方縮圖的範例，縮圖由工具頁算：編譯站只編譯，工具頁在沙箱裡跑一遍、取 28 格（取法跟 `station/thumb.js` 一樣），排成 PNG 顯示並 `PUT /thumb` 上傳。沙箱是 `sandbox="allow-scripts"` 的 iframe（沒有 `allow-same-origin`：碰不到工具頁，送出的請求 Origin 是 `null`、編譯站不收）裡再開一個 Worker（程式卡死 5 秒就整個停掉，不卡頁面）；沙箱傳回來的資料只當像素用，格式不對就丟掉。`load_module.js`（在 node 裡載入預覽模組）只給官方範例的縮圖產生（`examples/build_thumbs.js`）與測試用。
+- **預覽不執行學員夾帶的 JavaScript**（2026-12-13，雲端版搬到 `https://bato.tw/babit/online/`，預覽在官網的網域底下跑，夾帶的 JavaScript 碰得到官網的瀏覽器資料）。編譯站把預覽模組交給頁面之前核對「編出來的 wasm」（`station/preview_guard.js`，不解析輸出的 JavaScript 文字，也不只掃原始碼——巨集、字串接起來、自己寫 `section` 屬性都繞得過原始碼檢查）：wasm 的每個 import 都要在清單裡（官方範例與 printf、time、malloc、localtime 這類一般 C 函式會用到的，不碰網頁、網路、儲存空間；`emscripten_run_script`、`emscripten_async_load_script`、wget、socket、`emscripten_idb_*`、html5.h、`EM_JS` 都不在），`em_asm` 區段只能有函式庫自己的那一段（`bp_stuck`），沒有 `em_js` 區段；不過的回 `error:` 開頭的中文編譯錯誤。三種部署目標都核對（燈板上本來就沒有 JavaScript，`EM_ASM` 燒不進板子）。函式庫或 `wrapper.cpp` 新增 `EM_ASM`、用到新的 import 時要加進 `preview_guard.js` 的清單（`station/test_preview_guard.js` 會編全部官方範例確認）。
+- **預覽在沙箱裡執行**（巴特 2026-12-13）：預覽模組不在工具頁上執行，放進 `sandbox="allow-scripts"` 的 iframe（沒有 `allow-same-origin`，網站是不透明的 null）裡的 Worker；iframe 的 CSP 只准 inline 與 eval（`default-src 'none'`），連不了任何網址，Worker 從 blob: 網址建立、跟著它。工具頁跟沙箱只走 `postMessage`，兩邊核對來源（`e.source`）與格式（種類、數字範圍、陣列大小，不對就停掉預覽）。麥克風、測試音、喇叭（蜂鳴器）、手機的傾斜還是工具頁在用（沙箱沒有權限），每一格把旋鈕、按鈕、傾斜、16kHz 的聲音取樣送進去，拿回畫面、燈條、蜂鳴器、提醒、亮度、音量與頻段。程式卡在迴圈裡只卡住 Worker：5 秒沒回這一格就停掉、說明原因（以前整個頁面卡死）。`station/test_ui_sandbox.js` 測沙箱碰不到工具頁、送不出帶 cookie 的請求（包括假造一份騙過編譯站的模組），官方範例、麥克風、蜂鳴器、傾斜都接得到。測試掛勾：`window.__bp.fb`（這一格的畫面）、`window.__bp.mod`（這份模組的摘要：`stripCount`、`wandOn`…）。
 - **只收對著自己送來的請求**（`Host` 要是 `localhost`／`127.0.0.1`／`[::1]` 加自己的連接埠）：擋掉把別的網域名稱指到 127.0.0.1 的手法（DNS rebinding）。
 - **會改東西或花力氣的請求只收工具頁自己送的**（GET、HEAD 以外的請求，`Origin` 有帶就要是自己，`Sec-Fetch-Site` 有帶就要是 `same-origin` 或 `none`）：別的網站可以不經同意就對 localhost 送 POST，瀏覽器只是不讓它讀回應。沒帶 `Origin` 的（測試程式、命令列工具）照收。
 - 請求的網址要是「/路徑?參數」的原樣（絕對網址、帶 `..` 的路徑回 400）；一個請求出錯只回 500，不會讓編譯站整個停掉。

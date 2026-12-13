@@ -83,6 +83,11 @@ const alive = () => new Promise((resolve) => {
         return c ? c.querySelector(".thumb").style.backgroundImage : null;
       }, name);
       s.reload = async () => { s.reqs.length = 0; await page.reload({ waitUntil: "load" }); };
+      // 自己的範例卡片右上角的刪除（2026-12-08 改版；原本是範例區標題列的「🗑 刪除」）
+      s.delCard = (name) => page.evaluate((n) => {
+        const c = [...document.querySelectorAll(".card")].find((x) => x.querySelector(".cname").textContent === n);
+        c.parentElement.querySelector(".del").click();
+      }, name);
       return s;
     };
 
@@ -104,13 +109,13 @@ const alive = () => new Promise((resolve) => {
     await A.reload();
     await A.running();
     say(A.dialogs.length === 2, "代碼記在瀏覽器裡：重新整理不用再輸入");
-    say(!(await A.labels()).includes("我的範例") && (await A.labels()).length >= 2, "範例庫只有官方範例：" + (await A.labels()).join("、"));
+    say(JSON.stringify(await A.labels()) === JSON.stringify(["內建範例"]), "範例庫只有內建範例：" + (await A.labels()).join("、"));
     say(await A.page.evaluate(() => window.__bpArt.ws === null && window.__bpArt.retry === null), "沒有去連這台電腦的 Art-Net 橋");
 
     console.log("── 自己的範例存在瀏覽器：存、縮圖、重新整理還在；主機上沒有多出檔案");
     await A.page.$eval("#code", (el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }, prog(8, OKBODY));
-    await A.page.click("#addex");
-    say(/這個瀏覽器/.test(await A.text("#exnote")), "新增範例的說明提到存在這個瀏覽器、可以匯出帶走");
+    await A.page.click("#save");          // 官方範例：存檔鍵叫「存成我的範例」，展開取名字的那一塊（2026-12-08 改版，原本是「＋ 新增範例」）
+    say(/這個瀏覽器/.test(await A.text("#exnote")), "存成我的範例的說明提到存在這個瀏覽器、可以匯出帶走");
     await A.page.type("#exname", NAME);
     A.reqs.length = 0;
     await A.page.click("#exsave");
@@ -127,7 +132,7 @@ const alive = () => new Promise((resolve) => {
     say(listing() === before, "主機的「我的範例」與縮圖快取沒有多出檔案");
     // 同名的已經有了：先問要不要覆蓋，按取消就不動
     await A.page.$eval("#code", (el) => { el.value += "\n// 第二份"; el.dispatchEvent(new Event("input", { bubbles: true })); });
-    await A.page.click("#addex");
+    await A.page.click("#saveas");        // 現在是自己的範例：用「另存」再存一份同名的
     await A.page.$eval("#exname", (el) => { el.value = ""; });
     await A.page.type("#exname", NAME);
     A.dialogs.length = 0;
@@ -149,16 +154,17 @@ const alive = () => new Promise((resolve) => {
     await A.reload();                                         // 改完馬上重新整理（不等自動存的那零點幾秒）
     await A.running();
     say((await A.editor()).endsWith("// 改到一半") && (await A.lit()) === NAME, "改完馬上重新整理：編輯區還是改到一半的程式，卡片亮著");
-    say((await A.shown("#exupdate")) && (await A.text("#exupdate")).includes(NAME), "還記得是改過沒存的：「💾 存回」還在");
+    say(/存回/.test(await A.text("#save")) && !(await A.page.$eval("#save", (el) => el.disabled)) && (await A.text("#workname")) === NAME && (await A.shown("#dirty")),
+        "還記得是改過沒存的：標「改過」、「存回」可以按");
     A.reqs.length = 0;
-    await A.page.click("#exupdate");
+    await A.page.click("#save");
     await A.waitStatus(/已存回/);
     for (let i = 0; i < 100 && !A.reqs.some((r) => r.search.includes("thumb=1")); i++) await sleep(100);
     say(A.reqs.some((r) => r.search.includes("thumb=1")), "存回之後縮圖照新的程式重算");
     await sleep(600);
     await A.reload();
     await A.running();
-    say((await A.editor()).endsWith("// 改到一半") && !(await A.shown("#exupdate")), "存回之後重新整理：程式是新的，不再顯示「💾 存回」");
+    say((await A.editor()).endsWith("// 改到一半") && (await A.page.$eval("#save", (el) => el.disabled)) && !(await A.shown("#dirty")), "存回之後重新整理：程式是新的，沒有「改過」、「存回」不能按");
     // 存回的內容真的進了瀏覽器的範例庫（不是只留在草稿）：先載入別的範例，再點回來
     const other = (await A.titles())[0];
     await A.page.evaluate((t) => [...document.querySelectorAll(".card")].find((x) => x.querySelector(".cname").textContent === t).click(), other);
@@ -168,7 +174,7 @@ const alive = () => new Promise((resolve) => {
     await A.running();
     say((await A.editor()).endsWith("// 改到一半"), "載入別的範例再點回來：拿到的是存回之後的程式");
     await A.page.$eval("#code", (el) => { el.value = el.value.replace("#define PANEL 8", "#define PANEL 16"); el.dispatchEvent(new Event("input", { bubbles: true })); });
-    await A.page.click("#exupdate");
+    await A.page.click("#save");
     await A.waitStatus(/存回失敗/);
     say(/16×16/.test(await A.status()), "把 16×16 的程式存回 8×8 的範例：擋下並說明（" + (await A.status()).slice(0, 40) + "…）");
     await A.page.$eval("#code", (el) => { el.value = el.value.replace("#define PANEL 16", "#define PANEL 8"); el.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -181,8 +187,8 @@ const alive = () => new Promise((resolve) => {
     const idA = A.reqs.concat(sent).map((r) => r.headers["x-babit-client"]).find(Boolean), idB = (B.reqs.find((r) => r.headers["x-babit-client"]) || { headers: {} }).headers["x-babit-client"];
     say(!!idA && !!idB && idA !== idB, "兩個瀏覽器的代號不同（排隊時各排各的）");
 
-    console.log("── 刪除、匯入、匯出");
-    await A.page.click("#exdelete");
+    console.log("── 刪除（卡片右上角）、匯入、匯出");
+    await A.delCard(NAME);
     await A.waitStatus(/已刪除/);
     await sleep(600);
     await A.reload();
@@ -205,14 +211,15 @@ const alive = () => new Promise((resolve) => {
     const ex = A.reqs.find((r) => r.path === "/export/arduino");
     say(/已匯出/.test(await A.status()) && !!ex && ex.headers["x-babit-code"] === encodeURIComponent(CODE) && decodeURIComponent(ex.search).includes("title=匯入_cloud"),
         "匯出 Arduino 資料夾：帶課堂代碼與作品名稱（" + (await A.status()).slice(0, 30) + "…）");
-    await A.page.click("#exdelete");
+    await A.delCard("匯入_cloud");
     await A.waitStatus(/已刪除/);
 
     console.log("── 不能燒錄的瀏覽器、沒輸入代碼");
     const C = await open(BASE, [null], (page) => page.evaluateOnNewDocument(() => { delete Navigator.prototype.serial; }));
     await C.waitStatus(/課堂代碼/);
     say(/要輸入課堂代碼才能執行/.test(await C.status()) && C.dialogs.length === 1, "輸入框按取消：不執行，狀態列說明要代碼（" + (await C.status()) + "）");
-    say((await C.shown("#warn")) && /不能把程式燒進板子/.test(await C.text("#warn")), "沒有 Web Serial 的瀏覽器：開頁就提醒要用 Chrome 或 Edge（" + (await C.text("#warn")).slice(0, 30) + "…）");
+    say((await C.shown("#warn")) && /不能把程式上傳到燈板/.test(await C.text("#warn")), "沒有 Web Serial 的瀏覽器（也沒開無線上傳）：開頁就提醒要用 Chrome 或 Edge（" + (await C.text("#warn")).slice(0, 30) + "…）");
+    say(!(await C.shown("#flash")) && !(await C.shown("#debug")), "沒有 Web Serial：「USB 上傳」「除錯模式」不出現");
     say((await C.titles()).length >= 6, "沒有代碼也看得到官方範例（" + (await C.titles()).length + " 張卡片）");
 
     say(!A.errors.length && !B.errors.length && !C.errors.length, "三個頁面都沒有 JavaScript 錯誤" + (A.errors.concat(B.errors, C.errors).length ? "：" + A.errors.concat(B.errors, C.errors).join("；") : ""));

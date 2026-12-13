@@ -167,6 +167,15 @@ function Install-Babit {
     Say "程式已經在了，略過下載（之後打開 babit 會自動更新）"
   }
 
+  # 4b. 無線上傳的代碼（2026-12-09 巴特定）：安裝包裡有 ota_code.txt 就複製成 local\ota_code.txt（不進版控，編譯站會讀）。
+  #     已經有也蓋過去：新的隨身碟帶的是新的代碼。沒有這個檔就略過（學員之後按「無線上傳」時可以自己輸入）。代碼不印在畫面上
+  $codeSrc = Join-Path $pack "ota_code.txt"
+  if (Test-Path -LiteralPath $codeSrc -PathType Leaf) {
+    New-Item -ItemType Directory -Force (Join-Path $dest "local") | Out-Null
+    Copy-Item -LiteralPath $codeSrc -Destination (Join-Path $dest "local\ota_code.txt") -Force
+    Say "無線上傳的代碼：從安裝包複製好了"
+  }
+
   # 5. arduino-cli、ESP32 核心 3.3.11、Adafruit NeoPixel：全部從安裝包離線安裝
   #    arduino-cli 下載前會先看 staging 資料夾裡有沒有同名、大小與 checksum 相符的檔案，有就不下載
   $acDir = Join-Path $tools "arduino-cli"

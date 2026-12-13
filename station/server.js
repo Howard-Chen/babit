@@ -20,6 +20,11 @@
 // GET  /ai-guide          → 給 AI 的說明書（repo 根目錄的 AGENTS.md），工具頁「複製給 AI 的說明」用
 // GET  /debug-sketch      → 除錯模式的內建程式「零件檢查」（firmware/panel_tests/sensors.ino）
 // GET  /version           → 現在是哪個部署目標、哪一版 {target, label, source, dirty, date}（target.js），工具頁的角落顯示
+// GET  /ota/config        → 無線上傳（試做）{enabled（能送進置物櫃）, twoStage（燈板裡放更新程式）, askCode（工具頁可以輸入代碼）}；
+//                           POST /ota/code 學員輸入的代碼（問過置物櫃、對了才存進 local/ota_code.txt；雲端版沒有）；POST /ota/send?pair= 編好送進置物櫃；
+//                           GET /ota/status?pair= 問燈板的進度（規則見 ota.js 與 docs/ota-mvp-contract.md。兩段式預設開著；
+//                           送進置物櫃要 BABIT_OTA_CODE 或 dev/ota.env；BABIT_OTA_URL=off＝整個關掉、跟以前一樣；
+//                           BABIT_OTA_VIA＝編譯站自己的請求改送轉送站，雲端版用，燈板看到的網址不變）
 // 燈板（#define PANEL）與接口（#define PORT）寫在學員程式裡，編譯站不收硬體參數。
 // 編譯前先檢查最常見的格式問題（sketch_prep.js），直接回中文說明；編譯錯誤拿掉暫存路徑與色碼，學員可以整段貼給 AI。
 // 啟動：run_station.ps1。連接埠預設 8930，可用 BATOPIXEL_PORT 改（開發時另開一個編譯站用）。
@@ -32,10 +37,15 @@
 // 雲端版的設定（環境變數；容器的 compose 檔會設好）：
 //   BATOPIXEL_TARGET=cloud     部署目標（映像裡的 version.json 已經寫了；在開發的 repo 測雲端模式時用這個指定）
 //   BATOPIXEL_BIND             綁哪個位址（預設 127.0.0.1；容器裡是 0.0.0.0，對外只經過 Cloudflare Tunnel）
-//   BATOPIXEL_ORIGINS          對外的網址，例如 https://class.bato.tw（多個用逗號分開）
+//   BATOPIXEL_ORIGINS          編譯站在通道上的網址（Cloudflare 通道的網域），例如 https://online.bato.tw（多個用逗號分開）
+//   BATOPIXEL_PUBLIC_URL       學員在瀏覽器打的工具頁網址（2026-12-13 起 https://bato.tw/babit/online/；官網的 Worker 去掉前綴轉來，
+//                              請求帶 X-Babit-Via）。設了的話：Origin 是這個網站的請求照收（gate.js）；直接開通道網域的工具頁（沒有 X-Babit-Via）
+//                              302 到這裡；GET /handoff 是給它框進去的交接頁（舊網址存在瀏覽器裡的範例與草稿，用 postMessage 交給它）
 //   BATOPIXEL_CLASS_CODE       課堂代碼（雲端版一定要設）
 //   BATOPIXEL_FW_SLOTS、BATOPIXEL_PREVIEW_SLOTS   同時編幾份韌體、幾份預覽（預設各 1）
 //   BATOPIXEL_BEAT_MS          編譯要等的時候每隔多久送一個空白（雲端版預設 10000，其他預設 0＝不送）
+//   BATOPIXEL_OBA_URL          歐巴助教在主機內部的網址（compose 設 http://oba:8950；沒設＝沒有歐巴助教；只有雲端版會用）。
+//                              工具頁的 /oba/… 經過課堂代碼的把關後轉過去（cloud/oba/server.js）
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -50,7 +60,10 @@ const { validSketchName, exportName, packSketch, unpackSketch } = require("./ard
 const { FRAMES: THUMB_FRAMES } = require("./thumb.js");      // 縮圖的格數（工具頁算的縮圖要一樣）
 const { outsideDeps } = require("./deps_check.js");
 const { resolveTarget, resolveVersion, gitInfo } = require("./target.js");
-const { createGate, clientOf } = require("./gate.js");
+const { createGate, clientOf, parseOrigins, parsePublicUrl } = require("./gate.js");
+const { checkPreviewJs } = require("./preview_guard.js");
+const { OTA_FQBN, loadOtaConfig, configHeader, validPair, createOta, loadStationId,
+        PARTITIONS_CSV, APP_HEADER, appHeader, updaterSketch, usbImage, appTooBig, updaterKey: updaterKeyOf, bundledUpdater, trimFF } = require("./ota.js");
 
 const ROOT = __dirname;
 const REPO = path.join(ROOT, "..");
@@ -89,6 +102,21 @@ const CLI = TOOLS.cli;
 const CLI_ENV = TOOLS.firmwarePath
   ? Object.assign({}, process.env, { PATH: TOOLS.firmwarePath + TOOLS.delimiter + process.env.PATH })
   : process.env;
+// 無線上傳（試做，ota.js）。兩段式（2026-12-07 起）：學員作品照一般的 FQBN 編（多放 bp_ota_app.h，不含 Wi-Fi），
+// USB 上傳時再接上更新程式（OTA_FQBN、兩段式的分割表，見 ensureUpdater），燈板之後才收得到無線上傳。
+// 2026-12-08 起兩段式預設開著（OTA 不是 null；沒設網址用預設的置物櫃），三種版本都一樣；OTA.code 是空的＝不能送進置物櫃。
+// BABIT_OTA_URL=off＝整個關掉（OTA 是 null），跟以前一樣
+// 代碼的第三個來源（2026-12-09）：local/ota_code.txt（不進版控；隨身碟安裝時複製進來，或學員在工具頁輸入、問過置物櫃才存）
+let OTA = null;
+// 測試用 BABIT_OTA_CODE_FILE 換成暫存檔（不寫到 repo 裡的 local/）
+const OTA_CODE_FILE = process.env.BABIT_OTA_CODE_FILE ? path.resolve(process.env.BABIT_OTA_CODE_FILE) : path.join(REPO, "local", "ota_code.txt");
+{
+  let file = null, localCode = null;
+  // 測試用 BABIT_OTA_ENV_FILE 換掉 dev/ota.env（這台電腦的 dev/ota.env 寫著真的代碼；測試要開出「沒有代碼、讀 local/ota_code.txt」的編譯站）
+  try { file = fs.readFileSync(process.env.BABIT_OTA_ENV_FILE ? path.resolve(process.env.BABIT_OTA_ENV_FILE) : path.join(REPO, "dev", "ota.env"), "utf8"); } catch (_) {}
+  try { localCode = fs.readFileSync(OTA_CODE_FILE, "utf8"); } catch (_) {}
+  try { OTA = loadOtaConfig({ env: process.env, file, localCode }); } catch (e) { fatal(e.message); }
+}
 const FQBN = process.env.BATOPIXEL_FQBN || "esp32:esp32:esp32s3:CDCOnBoot=cdc";
 const PORT = Number(process.env.BATOPIXEL_PORT) || 8930;
 const BIND = process.env.BATOPIXEL_BIND || "127.0.0.1";
@@ -110,9 +138,20 @@ const FW_TIMEOUT_RADIO = limitMs(process.env.BATOPIXEL_FW_TIMEOUT_RADIO, CLOUD ?
 const tooSlow = (limit) => `error: 這段程式編譯超過 ${Math.round(limit / 1000)} 秒，編譯站把它停掉了。` +
   "通常是程式在「編譯的時候」做了很大量的計算（constexpr、很深的樣板或巨集）：請 AI 改成在 setup() 裡計算。";
 // 誰送來的請求才收（gate.js）
-let gate;
-try { gate = createGate({ port: PORT, origins: process.env.BATOPIXEL_ORIGINS, classCode: process.env.BATOPIXEL_CLASS_CODE }); }
-catch (e) { fatal(e.message); }
+let gate, SITE = null, TUNNEL = { origins: new Set(), hosts: new Set() };
+try {
+  gate = createGate({ port: PORT, origins: process.env.BATOPIXEL_ORIGINS, classCode: process.env.BATOPIXEL_CLASS_CODE, publicUrl: process.env.BATOPIXEL_PUBLIC_URL });
+  TUNNEL = parseOrigins(process.env.BATOPIXEL_ORIGINS);
+  if (CLOUD) SITE = parsePublicUrl(process.env.BATOPIXEL_PUBLIC_URL);
+} catch (e) { fatal(e.message); }
+// 工具頁放在別的網站底下（雲端版、設了 BATOPIXEL_PUBLIC_URL）：舊網址（通道的網域）存在瀏覽器裡的東西搬過去用的交接頁
+const HANDOFF = SITE && TUNNEL.origins.size && !TUNNEL.origins.has(SITE.origin) ? [...TUNNEL.origins][0] + "/handoff" : null;
+// 歐巴助教（只有雲端版：另一個容器，因為這個容器連不到外面的網路）。離線版、開發版設了也不用
+// （巴特 2026-12-06：離線版裝在學員自己的電腦上，不讓它存取歐巴助教的服務）
+let OBA_URL = null;
+if (process.env.BATOPIXEL_OBA_URL && CLOUD) {
+  try { OBA_URL = new URL(process.env.BATOPIXEL_OBA_URL); } catch (_) { fatal("BATOPIXEL_OBA_URL 看不懂：要寫成 http://主機:連接埠"); }
+}
 // 暫存資料夾依連接埠分開：同一個資料夾開兩個編譯站時，啟動清暫存才不會刪到對方正在編譯的檔案
 const TMP = path.join(ROOT, "tmp", String(PORT));
 // 韌體照槽分開編（見 compileFirmware）：槽 0 在 tmp/<連接埠>/fw（離線版只有這一個，位置跟以前一樣），其他的在 fw-slot<槽號>。
@@ -124,6 +163,12 @@ const fwPlace = (slot, radio) => {
   // mark＝韌體編到一半的記號（內容＝開始編的時間）：編譯站在編譯中被關掉，下次啟動時補刪那次寫了一半的建置檔案
   return { sketch: path.join(dir, "sketch"), out: path.join(dir, "out"), temp: path.join(dir, "temp"),
            mark: path.join(ROOT, "tmp", PORT + "." + tag + "-compiling") };
+};
+// 無線上傳的更新程式（兩段式，見 ensureUpdater）：照燈板大小各一個建置資料夾，跟學員作品的分開（FQBN 不同，混著編會一直整個重編）
+const updaterPlace = (panel) => {
+  const dir = path.join(TMP, "updater-p" + panel);
+  return { sketch: path.join(dir, "sketch"), out: path.join(dir, "out"), temp: path.join(dir, "temp"),
+           mark: path.join(ROOT, "tmp", PORT + ".updater-p" + panel + "-compiling") };
 };
 // 同時編好幾份時，每個槽的 arduino-cli 用自己的暫存資料夾（temp）。Windows 上它產生函式原型用的 ctags 會在暫存資料夾開一個
 // 名稱不夠獨特的檔案，幾個 ctags 同時起來就撞名：「ctags: cannot open temporary file : File exists」，那一份編譯就失敗
@@ -154,6 +199,18 @@ function cleanAtStartup() {
       } catch (_) {}
       fs.rmSync(place.mark, { force: true });
     }
+    // 無線上傳的更新程式編到一半被關掉：一樣補刪那次寫了一半的建置檔案
+    for (const name of fs.readdirSync(path.join(ROOT, "tmp"))) {
+      const m = name.match(/^(\d+)\.updater-p(8|16)-compiling$/);
+      if (!m || Number(m[1]) !== PORT) continue;
+      const place = updaterPlace(Number(m[2]));
+      try {
+        const since = Number(fs.readFileSync(place.mark, "utf8"));
+        const d = since && findBuildDir(BUILD_CACHES, place.sketch);
+        if (d) pruneSince(d, since - 2000);
+      } catch (_) {}
+      fs.rmSync(place.mark, { force: true });
+    }
   } catch (_) {}
   fs.rmSync(TMP, { recursive: true, force: true });
   fs.mkdirSync(TMP, { recursive: true });
@@ -163,19 +220,14 @@ let seq = 0;
 // 預覽與韌體各自排隊（韌體慢不擋預覽），規則見 fw_queue.js。回給工具頁的結果帶上用的是第幾個槽
 const enqueueFirmware = createFwQueue((code, signal, slot) => compileFirmware(code, signal, slot).then((r) => Object.assign(r, { slot })),
                                       { slots: FW_SLOTS, maxWaiting: MAX_WAITING });
-const fwCache = new Map();              // sha1(學員程式＋函式庫) → { bin }
+const fwCache = new Map();              // sha1(學員程式＋函式庫) → { bin, app, parts, updater }（app＝sketch.ino.bin，無線版開著才留；
+                                        // 無線版開著時 bin、parts 是接上更新程式後的 USB 映像，withUpdater 組好才有）
 // 編好的韌體留幾份。雲端版整班共用：太少的話，別人編的會把自己剛編好、還沒下載的那份擠掉
 const FW_CACHE_MAX = CLOUD ? 64 : 6;
 
 const sha1 = (s) => crypto.createHash("sha1").update(s).digest("hex");
 
-// merged.bin 是整顆 4MB flash 映像，尾端幾乎全是 0xFF——裁到實際內容（4KB 對齊）
-function trimFF(buf) {
-  let end = buf.length;
-  while (end > 0 && buf[end - 1] === 0xff) end--;
-  end = Math.min(buf.length, Math.ceil(end / 4096) * 4096);
-  return buf.subarray(0, end);
-}
+// merged.bin 裁掉尾端 0xFF 的 trimFF 在 ota.js（dev/build_updater.js 也要用）
 
 // 錯誤訊息整理成學員（和他的 AI）看得懂的樣子：拿掉色碼、暫存資料夾路徑、編譯指令的回音
 function cleanLog(log, dirs) {
@@ -227,7 +279,12 @@ function compilePreview(code) {
           if (!strays || strays.length) {
             console.error("預覽編譯讀了編譯站以外的檔案，結果不交給頁面：" + (strays ? strays.join("、") : "讀不到相依檔"));
             res = { ok: false, log: "error: 這段程式引用了不能用的檔案，沒有辦法預覽。" };
-          } else res = { ok: true, js: fs.readFileSync(out, "utf8"), ms: Date.now() - t0 };
+          } else {
+            // 第三道：編出來的東西不能帶學員夾帶的 JavaScript（EM_ASM、EM_JS、emscripten 的網頁功能…，見 preview_guard.js）
+            const js = fs.readFileSync(out, "utf8"), bad = checkPreviewJs(js);
+            if (bad) { console.error("預覽編出來的東西沒有通過核對，不交給頁面：" + bad.why); res = { ok: false, log: bad.log }; }
+            else res = { ok: true, js, ms: Date.now() - t0 };
+          }
         }
         fs.rmSync(dir, { recursive: true, force: true });
         resolve(res);
@@ -255,21 +312,30 @@ function librarySignature() {
 // 也不用 --clean：它連 ESP32 核心的快取都不用。
 // slot＝用第幾個槽（fw_queue.js）：同時編的每一份有自己的 sketch 資料夾（arduino-cli 的建置資料夾也就各自一個，不會互相蓋）。
 // 離線版只有槽 0。每個槽第一次編比較久（要建自己的建置資料夾，ESP32 核心是共用的不用重編），之後一樣沿用上次的結果
+// 無線版開著（OTA，兩段式）：學員作品照一般的設定編（同一個建置資料夾、同樣快），sketch 資料夾多放 bp_ota_app.h，
+// 留著 sketch.ino.bin（送進置物櫃的是這一份；USB 上傳的映像由 withUpdater 接上更新程式再組）
 function compileFirmware(code, signal, slot = 0) {
   const radio = radioOf(code), limit = radio ? FW_TIMEOUT_RADIO : FW_TIMEOUT;
   const place = fwPlace(slot, radio), FW_SKETCH = place.sketch, FW_MARK = place.mark;   // arduino-cli 規定：資料夾名稱＝.ino 檔名
   const pruneFwBuild = (since) => { const d = findBuildDir(BUILD_CACHES, FW_SKETCH); if (d) pruneSince(d, since - 2000); };   // 2 秒：檔案時間的精度
   return new Promise((resolve) => {
     // 快取鍵＝學員程式＋函式庫：任一改變都要重編，否則會燒到舊韌體
-    const key = sha1(code + "\0" + librarySignature());
+    // 無線版開著時多編一小段（bp_ota_app.h），一起算進鍵（置物櫃的網址只在更新程式裡，不在作品裡）
+    const key = sha1(code + "\0" + librarySignature() + (OTA ? "\0ota-app" : ""));
     const hit = fwCache.get(key);
-    if (hit) { resolve({ ok: true, key, ms: 0, cached: true, size: hit.bin.length }); return; }
+    if (hit) { resolve({ ok: true, key, ms: 0, cached: true, size: (hit.bin || hit.app).length }); return; }
     if (signal && signal.aborted) { resolve({ ok: false, superseded: true }); return; }
     const out = place.out;
     fs.mkdirSync(FW_SKETCH, { recursive: true });
     fs.rmSync(out, { recursive: true, force: true });  // 這次編失敗時，不能讀到上一次的 merged.bin
     fs.writeFileSync(path.join(FW_SKETCH, "sketch.ino"), code, "utf8");
     fs.copyFileSync(path.join(FW, "BatoPixel.h"), path.join(FW_SKETCH, "BatoPixel.h"));
+    // 函式庫看這兩個檔在不在決定要編進什麼（__has_include）：學員作品一定不能有 bp_ota_config.h（那是一段式／更新程式用的，
+    // 舊版留在同一個資料夾的也要刪）；bp_ota_app.h 只有無線版開著才放
+    fs.rmSync(path.join(FW_SKETCH, "bp_ota_config.h"), { force: true });
+    const appHdr = path.join(FW_SKETCH, APP_HEADER);
+    if (OTA) fs.writeFileSync(appHdr, appHeader(), "utf8");
+    else fs.rmSync(appHdr, { force: true });
     const args = TOOLS.cliArgs.concat(["compile", "--no-color", "--fqbn", FQBN, "--output-dir", out, FW_SKETCH]);
     const t0 = Date.now();
     fs.writeFileSync(FW_MARK, String(t0));
@@ -298,10 +364,18 @@ function compileFirmware(code, signal, slot = 0) {
           if (!fs.existsSync(merged)) {
             res = { ok: false, log: "merged.bin not found（esp32 core 版本行為改變？）" };
           } else {
-            const bin = Buffer.from(trimFF(fs.readFileSync(merged)));
-            fwCache.set(key, { bin });
-            while (fwCache.size > FW_CACHE_MAX) fwCache.delete(fwCache.keys().next().value);
-            res = { ok: true, key, ms: Date.now() - t0, size: bin.length };
+            let app = null;
+            if (OTA) { try { app = fs.readFileSync(path.join(out, "sketch.ino.bin")); } catch (_) {} }
+            const big = app && appTooBig(app.length);
+            if (OTA && !app) res = { ok: false, log: "編好了卻找不到 sketch.ino.bin（esp32 核心的版本行為改變？）" };
+            else if (big) res = { ok: false, log: big };
+            else {
+              // 無線版開著：USB 上傳的映像（bin）要等接上更新程式才有（withUpdater），這裡先只留作品
+              const bin = OTA ? null : Buffer.from(trimFF(fs.readFileSync(merged)));
+              fwCache.set(key, OTA ? { bin, app } : { bin });
+              while (fwCache.size > FW_CACHE_MAX) fwCache.delete(fwCache.keys().next().value);
+              res = { ok: true, key, ms: Date.now() - t0, size: (bin || app).length };
+            }
           }
         }
         resolve(res);
@@ -309,6 +383,90 @@ function compileFirmware(code, signal, slot = 0) {
     );
     if (signal) signal.addEventListener("abort", stop, { once: true });
   });
+}
+
+// ── 無線上傳（兩段式）：更新程式 ─────────────────────────────────────────
+// 固定內容的 sketch（ota.js 的 updaterSketch），照燈板大小（PANEL 8／16，更新模式的畫面不一樣）各編一份：
+// OTA_FQBN、sketch 資料夾放 bp_ota_config.h（置物櫃的網址）與 partitions.csv（兩段式的分割表）。
+// 結果（裁掉尾端 0xFF 的 merged.bin：開機程式、分割表、otadata、更新程式）留在記憶體，也存一份在 station/tmp/ota-updater/
+// （各連接埠的編譯站共用、重開編譯站不用重編）。鍵＝函式庫＋sketch＋分割表＋FQBN＋置物櫃網址（ota.js 的 updaterKey）：任一個變了才重編。
+// 找的順序：記憶體 → station/tmp/ota-updater/ → repo 附的 station/updater/（node dev/build_updater.js 產生，學員的電腦靠它不用現編）→ 自己編。
+// 不排進韌體的佇列（不會被學員換程式取消，同一份同時只編一次）；第一次要把無線的函式庫整個編過（147 約 2–3 分鐘）
+const UPDATER_DIR = path.join(ROOT, "tmp", "ota-updater");
+const BUNDLED_UPDATER_DIR = path.join(ROOT, "updater");
+const updCache = new Map(), updBuilding = new Map();
+const updaterKey = (panel) => updaterKeyOf(librarySignature(), panel, OTA ? OTA.url : "");
+// 回 { ok, merged, ms }；編不過回 { ok:false, log }
+function ensureUpdater(panel) {
+  const key = updaterKey(panel), file = path.join(UPDATER_DIR, "p" + panel + "-" + key + ".bin");
+  if (updCache.has(key)) return Promise.resolve({ ok: true, merged: updCache.get(key), ms: 0 });
+  try { const m = fs.readFileSync(file); updCache.set(key, m); return Promise.resolve({ ok: true, merged: m, ms: 0 }); } catch (_) {}
+  const b = bundledUpdater(BUNDLED_UPDATER_DIR, panel, key);
+  if (b) { updCache.set(key, b); return Promise.resolve({ ok: true, merged: b, ms: 0, bundled: true }); }
+  if (updBuilding.has(key)) return updBuilding.get(key);
+  const place = updaterPlace(panel);
+  const job = new Promise((resolve) => {
+    fs.rmSync(place.sketch, { recursive: true, force: true });
+    fs.mkdirSync(place.sketch, { recursive: true });
+    fs.rmSync(place.out, { recursive: true, force: true });
+    fs.rmSync(place.temp, { recursive: true, force: true });
+    fs.mkdirSync(place.temp, { recursive: true });
+    fs.writeFileSync(path.join(place.sketch, "sketch.ino"), updaterSketch(panel), "utf8");
+    fs.copyFileSync(path.join(FW, "BatoPixel.h"), path.join(place.sketch, "BatoPixel.h"));
+    fs.writeFileSync(path.join(place.sketch, "bp_ota_config.h"), configHeader(OTA.url), "utf8");
+    fs.writeFileSync(path.join(place.sketch, "partitions.csv"), PARTITIONS_CSV, "utf8");
+    // 自己的暫存資料夾：可能跟學員作品同時在編（不在同一條佇列），ctags 的暫存檔才不會撞名（見 fwEnv）
+    const env = {};
+    for (const k of Object.keys(CLI_ENV)) if (!/^(?:tmp|temp|tmpdir)$/i.test(k)) env[k] = CLI_ENV[k];
+    Object.assign(env, { TMP: place.temp, TEMP: place.temp, TMPDIR: place.temp });
+    const args = TOOLS.cliArgs.concat(["compile", "--no-color", "--fqbn", OTA_FQBN, "--output-dir", place.out, place.sketch]);
+    const t0 = Date.now();
+    fs.writeFileSync(place.mark, String(t0));
+    let slow = false;
+    const timer = setTimeout(() => { slow = true; killTree(child.pid); }, FW_TIMEOUT_RADIO);
+    console.log(`  無線上傳：編更新程式（${panel}×${panel}，第一次要幾分鐘）…`);
+    const child = execFile(CLI, args, { maxBuffer: 32 * 1024 * 1024, env, detached: process.platform !== "win32" }, (err, stdout, stderr) => {
+      clearTimeout(timer);
+      if (slow) { const d = findBuildDir(BUILD_CACHES, place.sketch); if (d) pruneSince(d, t0 - 2000); }
+      fs.rmSync(place.mark, { force: true });
+      if (slow) { resolve({ ok: false, log: "error: 無線上傳的更新程式編太久，編譯站把它停掉了：再按一次試試" }); return; }
+      if (err) {
+        resolve({ ok: false, log: "error: 無線上傳的更新程式編不過（不是你的程式的問題，請找老師）：\n" + cleanLog((stderr || "") + "\n" + (stdout || ""), [place.sketch]) });
+        return;
+      }
+      let merged;
+      try { merged = Buffer.from(trimFF(fs.readFileSync(path.join(place.out, "sketch.ino.merged.bin")))); }
+      catch (_) { resolve({ ok: false, log: "error: 更新程式的 merged.bin 不見了（esp32 核心的版本行為改變？）" }); return; }
+      updCache.set(key, merged);
+      try {
+        fs.mkdirSync(UPDATER_DIR, { recursive: true });
+        // 同一種燈板的舊版刪掉；先寫暫存檔再改名，別的編譯站同時來讀也不會讀到一半
+        for (const n of fs.readdirSync(UPDATER_DIR)) if (n.startsWith("p" + panel + "-") && n !== path.basename(file)) fs.rmSync(path.join(UPDATER_DIR, n), { force: true });
+        fs.writeFileSync(file + "." + PORT + ".tmp", merged);
+        fs.renameSync(file + "." + PORT + ".tmp", file);
+      } catch (_) {}
+      const ms = Date.now() - t0;
+      console.log(`  無線上傳：更新程式（${panel}×${panel}）編好了，${(ms / 1000).toFixed(1)} 秒，${merged.length.toLocaleString()} 位元組`);
+      resolve({ ok: true, merged, ms });
+    });
+  }).finally(() => updBuilding.delete(key));
+  updBuilding.set(key, job);
+  return job;
+}
+// USB 上傳：學員作品（韌體佇列編好的結果 r）接上更新程式，組成 usbImage 的映像，放回同一筆快取（/firmware/<key> 給的就是它）。
+// 回給工具頁的多帶 parts（各段的位址、大小、kind、md5、sha256：工具頁照著分段寫，燈板上已經一樣的段落不寫，見 ota.js 的 usbImage）
+async function withUpdater(r, code) {
+  if (!OTA || !r.ok) return r;
+  const hit = fwCache.get(r.key);
+  if (!hit || !hit.app) return { ok: false, log: "韌體快取不存在，請重新編譯" };
+  const panel = panelOf(code) === 8 ? 8 : 16, uk = updaterKey(panel);
+  if (hit.bin && hit.parts && hit.updater === uk) return Object.assign({}, r, { size: hit.bin.length, parts: hit.parts });
+  const u = await ensureUpdater(panel);
+  if (!u.ok) return { ok: false, log: u.log };
+  let img;
+  try { img = usbImage(u.merged, hit.app); } catch (e) { return { ok: false, log: "error: " + e.message }; }
+  Object.assign(hit, { bin: img.bin, parts: img.parts, updater: uk });
+  return Object.assign({}, r, { size: img.bin.length, parts: img.parts, ms: (r.ms || 0) + u.ms });
 }
 
 // 停掉一個程式和它開的所有子程式（arduino-cli 會再開好幾個編譯器）
@@ -474,7 +632,7 @@ function serveExamples(req, res, url, query) {
     // 雲端版只列官方範例：自己的範例在學員的瀏覽器裡，由工具頁接在清單後面
     json(res, listExamples(EXAMPLES, size).filter((e) => !(CLOUD && e.mine)).map((e) => {
       const item = { id: e.id, title: e.title, desc: e.desc, category: e.category, mine: e.mine,
-                     thumb: "/thumb?id=" + encodeURIComponent(e.id) };
+                     thumb: "thumb?id=" + encodeURIComponent(e.id) };   // 相對路徑：雲端版的工具頁在 /babit/online/ 底下
       let key = null;
       try { key = thumbPlace(e.file).key; } catch (_) {}        // 剛好被刪掉的檔案：當成沒有鑰匙
       if (key) item.thumbKey = key;
@@ -511,6 +669,33 @@ function currentVersion() {
   return versionNow;
 }
 
+// ── 交接頁（GET /handoff）─────────────────────────────────────────────
+// 雲端版 2026-12-13 從 https://online.bato.tw 搬到 https://bato.tw/babit/online/：瀏覽器的儲存空間照網站分開，舊網址存的「我的範例」
+// （IndexedDB babit 的 examples）與草稿（localStorage babit.draft）新網址讀不到。工具頁在新網址第一次打開、自己還沒有資料時，
+// 用隱藏的 iframe 載入舊網址的這一頁：它讀自己的儲存空間，用 postMessage 只傳給新網址的網站。兩個網域是同一個 site（bato.tw），
+// Chrome 的儲存分割不會把 iframe 裡的舊網址換成另一份空的儲存空間。舊的資料不刪（只讀）；沒有 babit 這個資料庫就不建
+function handoffPage(to) {
+  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Babit 交接</title></head><body><script>
+(async () => {
+  const out = { babitHandoff: 1, examples: [], draft: null };
+  try { out.draft = localStorage.getItem("babit.draft"); } catch (_) {}
+  try {
+    const has = indexedDB.databases ? (await indexedDB.databases()).some((d) => d.name === "babit") : true;
+    if (has) out.examples = await new Promise((ok) => {
+      const q = indexedDB.open("babit");
+      q.onupgradeneeded = () => q.transaction.abort();           // 沒有這個資料庫：不建
+      q.onsuccess = () => {
+        try { const g = q.result.transaction("examples").objectStore("examples").getAll(); g.onsuccess = () => ok(g.result || []); g.onerror = () => ok([]); }
+        catch (_) { ok([]); }
+      };
+      q.onerror = q.onblocked = () => ok([]);
+    });
+  } catch (_) {}
+  if (parent !== window) parent.postMessage(out, ${JSON.stringify(to)});
+})();
+</script></body></html>`;
+}
+
 // ── 編譯的回應 ───────────────────────────────────────────────────────
 // 編譯站忙的時候要排隊，編韌體本身也要幾秒到幾十秒。雲端版先把回應的開頭送出去，之後每隔 BEAT_MS 送一個空白：
 // 中間的代理伺服器（Cloudflare 等 100 秒沒收到資料就切斷）才不會以為斷線。JSON 前面的空白不影響解析。
@@ -519,7 +704,7 @@ function replyCompile(req, res, kind, queued) {
   const t0 = Date.now();
   let beat = null;
   if (BEAT_MS) {
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" });
     res.flushHeaders();
     beat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(" "); }, BEAT_MS);
     res.on("close", () => clearInterval(beat));
@@ -533,6 +718,78 @@ function replyCompile(req, res, kind, queued) {
     }
     if (beat) { clearInterval(beat); res.end(JSON.stringify(r)); }
     else json(res, r);
+  });
+}
+
+// ── 無線上傳（試做）─────────────────────────────────────────────────────
+// 編好的韌體走同一條排隊（燒錄用的那一條，不作廢），編好之後從快取拿 sketch.ino.bin 交給 ota.js 送進置物櫃
+// 編譯站編號（ota.js 的 loadStationId）：local/station_id.txt，只產生一次；讀寫不了就用這次執行期間的。沒開無線版就不產生。
+// 測試用 BABIT_STATION_ID_FILE 換成暫存檔
+const STATION_ID_FILE = process.env.BABIT_STATION_ID_FILE ? path.resolve(process.env.BABIT_STATION_ID_FILE) : path.join(REPO, "local", "station_id.txt");
+const STATION_ID = OTA ? loadStationId({
+  read: () => fs.readFileSync(STATION_ID_FILE, "utf8"),
+  write: (text) => { fs.mkdirSync(path.dirname(STATION_ID_FILE), { recursive: true }); fs.writeFileSync(STATION_ID_FILE, text, "utf8"); },
+}).id : "";
+const ota = createOta({
+  config: OTA,
+  stationId: STATION_ID,
+  // 雲端版不能從工具頁輸入代碼（代碼在主機上，全班共用）
+  askCode: !CLOUD,
+  saveCode: (code) => {
+    fs.mkdirSync(path.dirname(OTA_CODE_FILE), { recursive: true });
+    fs.writeFileSync(OTA_CODE_FILE, code + "\n", "utf8");
+  },
+  compileApp: (code, client) => enqueueFirmware(code, false, client).then((r) => {
+    if (!r.ok) return r;
+    const hit = fwCache.get(r.key);
+    return Object.assign({}, r, { app: hit && hit.app });
+  }),
+});
+
+// ── 歐巴助教 ─────────────────────────────────────────────────────────
+// 在主機內部轉給歐巴助教的容器（cloud/oba/server.js）。課堂代碼在這之前已經由 gate.js 檢查過；
+// 只有一個代碼（巴特 2026-12-06）：歐巴助教不再另外把關，只轉學員代號（課堂代碼、舊版工具頁送的歐巴代碼都不轉）。回答要等一兩分鐘：跟編譯一樣先回 200、持續送空白
+// （中間的 Cloudflare 等太久沒有資料會切斷），最後才送回答
+function obaRequest(method, p, headers, body, cb) {
+  let done = false;
+  const finish = (j, status) => { if (!done) { done = true; cb(j, status); } };
+  const r = http.request({ hostname: OBA_URL.hostname, port: OBA_URL.port || 80, method, path: p, headers, timeout: 6 * 60 * 1000 }, (up) => {
+    const chunks = [];
+    up.on("data", (c) => chunks.push(c));
+    up.on("end", () => {
+      let j = null;
+      try { j = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (_) {}
+      finish(j, up.statusCode);
+    });
+    up.on("error", () => finish(null, 502));
+  });
+  r.on("timeout", () => r.destroy(new Error("歐巴助教太久沒有回應")));
+  r.on("error", () => finish(null, 502));
+  if (body != null) r.write(body);
+  r.end();
+}
+function obaStatus(res) {
+  if (!OBA_URL) { json(res, { ok: true, enabled: false }); return; }
+  obaRequest("GET", "/status", {}, null, (j) => json(res, { ok: true, enabled: Boolean(j && j.enabled) }));
+}
+function obaChat(req, res) {
+  readBodyRaw(req, 256 * 1024, (buf) => {
+    if (!OBA_URL) { json(res, { ok: false, error: "歐巴助教沒有開，請找老師" }); return; }
+    if (!buf) { json(res, { ok: false, error: "送來的內容太大" }, 413); return; }
+    let beat = null;
+    if (BEAT_MS) {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" });
+      res.flushHeaders();
+      beat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(" "); }, BEAT_MS);
+      res.on("close", () => clearInterval(beat));
+    }
+    const headers = { "Content-Type": "application/json; charset=utf-8", "Content-Length": buf.length };
+    if (typeof req.headers["x-babit-client"] === "string") headers["x-babit-client"] = req.headers["x-babit-client"];
+    obaRequest("POST", "/chat", headers, buf, (j, status) => {
+      const r = j || { ok: false, error: "連不上歐巴助教，等一下再問一次（還是不行就找老師）" };
+      if (beat) { clearInterval(beat); res.end(JSON.stringify(r)); }
+      else json(res, r, j ? status : 502);
+    });
   });
 }
 
@@ -558,8 +815,14 @@ function handle(req, res) {
   if (req.method === "GET" && url === "/version") {
     currentVersion().then((v) => {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-      res.end(JSON.stringify(v));
+      res.end(JSON.stringify(HANDOFF ? Object.assign({}, v, { handoff: HANDOFF }) : v));   // handoff：舊網址的交接頁（見 handoffPage）
     });
+    return;
+  }
+  if (req.method === "GET" && url === "/handoff" && HANDOFF) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "X-Content-Type-Options": "nosniff",
+                         "Content-Security-Policy": `frame-ancestors ${SITE.origin}; default-src 'none'; script-src 'unsafe-inline'` });
+    res.end(handoffPage(SITE.origin));
     return;
   }
   // 雲端版不存任何人的東西（存範例、改範例、刪範例、上傳縮圖）
@@ -570,9 +833,16 @@ function handle(req, res) {
     return;
   }
   if (req.method === "GET" && (url === "/" || url === "/index.html")) {
+    // 工具頁搬到別的網站底下（BATOPIXEL_PUBLIC_URL）：直接開通道網域的頁面（不是官網的 Worker 轉來的，沒有 X-Babit-Via）轉過去。
+    // 只看通道的網域：主機自己（localhost）的健康檢查照常拿到頁面。#c=課堂代碼 這種 # 後面的部分瀏覽器轉址時會自己帶著
+    if (SITE && !req.headers["x-babit-via"] && TUNNEL.hosts.has(String(req.headers.host || "").toLowerCase())) {
+      res.writeHead(302, { Location: SITE.url, "Cache-Control": "no-store", "X-Robots-Tag": "noindex" });
+      res.end();
+      return;
+    }
     // 工具頁不能被別的網站框進去（iframe）：框它的網站可以把頁面裡的縮圖沙箱換成自己的頁面，攔走送進沙箱的東西、回傳假縮圖。
-    // COOP：別的網站開的視窗也拿不到這一頁的控制權
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY",
+    // COOP：別的網站開的視窗也拿不到這一頁的控制權。noindex：雲端版在官網底下，不給搜尋引擎收
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY", "X-Robots-Tag": "noindex",
                          "Content-Security-Policy": "frame-ancestors 'none'", "Cross-Origin-Opener-Policy": "same-origin",
                          "X-Content-Type-Options": "nosniff" });
     res.end(fs.readFileSync(path.join(ROOT, "app.html")));
@@ -608,7 +878,7 @@ function handle(req, res) {
   if (req.method === "GET" && url.startsWith("/firmware/")) {
     const key = url.slice("/firmware/".length);
     const hit = fwCache.get(key);
-    if (!hit) { json(res, { ok: false, log: "韌體快取不存在，請重新編譯" }, 404); return; }
+    if (!hit || !hit.bin) { json(res, { ok: false, log: "韌體快取不存在，請重新編譯" }, 404); return; }
     res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": hit.bin.length });
     res.end(hit.bin);
     return;
@@ -679,6 +949,39 @@ function handle(req, res) {
     });
     return;
   }
+  if (req.method === "GET" && url === "/ota/config") { json(res, ota.configReply()); return; }
+  // 學員輸入的代碼（只給這台電腦的工具頁：gate.js 已經擋掉別的網站送來的；雲端版不開）
+  if (req.method === "POST" && url === "/ota/code") {
+    if (CLOUD) { req.resume(); json(res, { ok: false, error: "雲端版不能輸入代碼" }, 403); return; }
+    readBody(req, (text) => {
+      ota.setCode(text.slice(0, 1000)).then((r) => json(res, r), () => json(res, { ok: false, error: "編譯站內部錯誤" }, 500));
+    });
+    return;
+  }
+  if (req.method === "GET" && url === "/ota/status") {
+    // 雲端版：問進度也要課堂代碼（gate.js 只替 GET 以外的請求檢查代碼）。當成 POST 問一次同一個把關：工具頁同網站送的 GET 不帶 Origin，照樣過
+    if (CLOUD) {
+      const no = gate({ method: "POST", headers: req.headers });
+      if (no) { const { status, ...rest } = no; json(res, Object.assign({ ok: false }, rest), status); return; }
+    }
+    ota.status(u.searchParams.get("pair")).then((r) => {
+      res.writeHead(r.status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(r.body));
+    });
+    return;
+  }
+  if (req.method === "POST" && url === "/ota/send") {
+    readBody(req, (code) => {
+      const pair = u.searchParams.get("pair");
+      if (OTA && OTA.code && !validPair(pair)) { json(res, { ok: false, error: "配對碼要是燈板上顯示的 4 位數字" }, 400); return; }
+      const bad = checkSketch(code);
+      if (bad) { json(res, { ok: false, log: "error: " + bad }); return; }
+      replyCompile(req, res, "無線", ota.send(pair, code, clientOf(req)));
+    });
+    return;
+  }
+  if (req.method === "GET" && url === "/oba/status") { obaStatus(res); return; }
+  if (req.method === "POST" && url === "/oba/chat") { obaChat(req, res); return; }
   if (req.method === "POST" && url === "/compile/preview") {
     readBody(req, (code) => {
       const bad = checkSketch(code);
@@ -691,7 +994,7 @@ function handle(req, res) {
     readBody(req, (code) => {
       const bad = checkSketch(code);
       if (bad) { json(res, { ok: false, log: "error: " + bad }); return; }
-      replyCompile(req, res, "韌體", enqueueFirmware(code, u.searchParams.get("bg") === "1", clientOf(req)));
+      replyCompile(req, res, "韌體", enqueueFirmware(code, u.searchParams.get("bg") === "1", clientOf(req)).then((r) => withUpdater(r, code)));
     });
     return;
   }
@@ -708,9 +1011,14 @@ server.listen(PORT, BIND, () => {
   cleanAtStartup();   // 這時連接埠確定是自己的；同步做完才會開始處理請求
   console.log(`Babit 編譯站 → http://localhost:${PORT}`);
   currentVersion().then((v) => console.log(`  部署目標：${v.label}${v.source ? " · " + v.source : ""}${v.dirty ? "（有還沒 commit 的修改）" : ""}`));
-  if (CLOUD) console.log(`  雲端模式：綁 ${BIND}:${PORT}；對外的網址 ${process.env.BATOPIXEL_ORIGINS || "（沒設定：只有主機自己連得到）"}；` +
+  if (CLOUD) console.log(`  雲端模式：綁 ${BIND}:${PORT}；通道的網址 ${process.env.BATOPIXEL_ORIGINS || "（沒設定：只有主機自己連得到）"}；` +
+                         (SITE ? `學員打的網址 ${SITE.url}；` : "") +
                          `同時編 ${FW_SLOTS} 份韌體、${PREVIEW_SLOTS} 份預覽；課堂代碼已設定`);
   console.log(`  工具：emsdk ${EMSDK}；arduino-cli ${CLI}${TOOLS.cliArgs.length ? "（" + TOOLS.cliArgs[1] + "）" : ""}`);
+  if (OTA) console.log(`  無線上傳（試做，兩段式）：USB 上傳時接上更新程式（置物櫃 ${OTA.url}${OTA.via ? "；編譯站的請求經 " + OTA.via + " 轉送" : ""}）；` +
+                      (OTA.code ? "有代碼，可以無線上傳" + (OTA.codeSource === "local" ? "（local/ota_code.txt）" : "")
+                                : "沒有代碼（BABIT_OTA_CODE），不能無線上傳" + (!CLOUD ? "；工具頁按「無線上傳」可以輸入" : "")));
+  else console.log("  無線上傳關著（BABIT_OTA_URL=off）：USB 上傳照舊寫單一映像");
   // 背景清掉舊版每編一次就留一份的編譯暫存（build_cleanup.js），不擋編譯站
   cleanStaleBuilds(BUILD_CACHES).then(({ n, bytes }) => {
     if (n) console.log(`  清掉 ${n} 份舊的編譯暫存（${Math.round(bytes / 1048576)} MB）`);

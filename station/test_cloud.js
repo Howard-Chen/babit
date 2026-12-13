@@ -12,6 +12,8 @@ const ROOT = path.join(__dirname, "..");
 const MY8 = path.join(ROOT, "examples", "8x8", "我的範例");
 const DEV_PORT = 8947, CLOUD_PORT = 8948;
 const PUBLIC = "https://class.example.test", CODE = "abc123";
+// 工具頁放在別的網站底下（正式是 https://bato.tw/babit/online/，官網的 Worker 去掉前綴轉來，Host 是通道的網域 PUBLIC）
+const SITE = "https://site.example.test", SITE_URL = SITE + "/babit/online/";
 const GOOD = '// 測試\n#define PANEL 8\n#include "BatoPixel.h"\n\nvoid setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(seconds() * 4, 0, RED);\n  show();\n}\n';
 
 let bad = 0;
@@ -34,7 +36,7 @@ function req(port, method, p, { headers = {}, body = null } = {}) {
         const text = Buffer.concat(chunks).toString("utf8");
         let json = null;
         try { json = JSON.parse(text); } catch (_) {}
-        resolve({ status: res.statusCode, text, json });
+        resolve({ status: res.statusCode, text, json, headers: res.headers });
       });
     });
     r.on("timeout", () => r.destroy(new Error("逾時")));
@@ -61,7 +63,7 @@ const up = async (port) => {
     }
   }
   const dev = start(DEV_PORT, { BATOPIXEL_TARGET: "", BATOPIXEL_ORIGINS: "", BATOPIXEL_CLASS_CODE: "" });
-  const cloud = start(CLOUD_PORT, { BATOPIXEL_TARGET: "cloud", BATOPIXEL_ORIGINS: PUBLIC, BATOPIXEL_CLASS_CODE: CODE,
+  const cloud = start(CLOUD_PORT, { BATOPIXEL_TARGET: "cloud", BATOPIXEL_ORIGINS: PUBLIC, BATOPIXEL_PUBLIC_URL: SITE_URL, BATOPIXEL_CLASS_CODE: CODE,
                                     BATOPIXEL_FW_SLOTS: "3", BATOPIXEL_PREVIEW_SLOTS: "2", BATOPIXEL_BEAT_MS: "300" });
   const made = [];
   const C = (extra) => Object.assign({ "X-Babit-Code": CODE, "Content-Type": "text/plain; charset=utf-8" }, extra);
@@ -83,6 +85,32 @@ const up = async (port) => {
     say(r.status === 403, "Host 是別的網域：" + r.status);
     r = await req(DEV_PORT, "GET", "/examples?size=8", { headers: { Host: "class.example.test" } });
     say(r.status === 403, "沒設定對外網址的編譯站不收那個 Host：" + r.status);
+
+    console.log("── 工具頁放在別的網站底下（BATOPIXEL_PUBLIC_URL）：經官網的 Worker 轉來的照收，直接開通道網域的頁面轉過去");
+    const via = { Host: "class.example.test", "X-Babit-Via": "bato.tw" };
+    r = await req(CLOUD_PORT, "POST", "/compile/preview", { headers: C(Object.assign({ Origin: SITE, "Sec-Fetch-Site": "same-origin" }, via)), body: GOOD });
+    say(r.status === 200 && r.json && r.json.ok === true, `經 Worker 轉來（Host 通道網域、Origin ${SITE}）：${r.status}，照常編譯`);
+    say(/no-transform/.test((r.headers || {})["cache-control"] || ""), "會持續送空白的回應帶 Cache-Control: no-transform（Cloudflare 才不會為了壓縮把空白攢著）：" + (r.headers || {})["cache-control"]);
+    r = await req(CLOUD_PORT, "POST", "/compile/preview", { headers: C({ Host: "class.example.test", Origin: SITE, "Sec-Fetch-Site": "same-site" }), body: GOOD });
+    say(r.status === 403, "官網別的頁面直接對通道網域送（same-site）：" + r.status);
+    r = await req(CLOUD_PORT, "GET", "/", { headers: { Host: "class.example.test" } });
+    say(r.status === 302 && (r.headers || {}).location === SITE_URL, "直接開通道網域的工具頁：302 到 " + ((r.headers || {}).location || "（沒有）"));
+    r = await req(CLOUD_PORT, "GET", "/index.html", { headers: { Host: "class.example.test" } });
+    say(r.status === 302 && (r.headers || {}).location === SITE_URL, "/index.html 也一樣：" + r.status);
+    r = await req(CLOUD_PORT, "GET", "/", { headers: via });
+    say(r.status === 200 && /<meta name="robots" content="noindex">/.test(r.text) && /noindex/.test((r.headers || {})["x-robots-tag"] || ""),
+        "經 Worker 轉來的：照常回工具頁，頁面與標頭都標 noindex");
+    r = await req(CLOUD_PORT, "GET", "/", { headers: { Host: "127.0.0.1:" + CLOUD_PORT } });
+    say(r.status === 200, "主機自己（localhost，健康檢查）：不轉，照常回工具頁");
+    r = await req(CLOUD_PORT, "GET", "/version", { headers: { Host: "class.example.test" } });
+    say(r.status === 200 && r.json && r.json.handoff === PUBLIC + "/handoff", "API（/version）不轉；告訴工具頁舊網址存的資料去哪裡拿：" + (r.json || {}).handoff);
+    r = await req(CLOUD_PORT, "GET", "/handoff", { headers: { Host: "class.example.test" } });
+    const csp = (r.headers || {})["content-security-policy"] || "";
+    say(r.status === 200 && csp.includes("frame-ancestors " + SITE) && !(r.headers || {})["x-frame-options"] && /noindex/.test((r.headers || {})["x-robots-tag"] || "") &&
+        r.text.includes(JSON.stringify(SITE)) && /postMessage/.test(r.text), "交接頁（/handoff）：只讓 " + SITE + " 框進去、只把資料傳給它、noindex");
+    say((await req(DEV_PORT, "GET", "/handoff")).status === 404 && !("handoff" in ((await req(DEV_PORT, "GET", "/version")).json || {})), "一般的編譯站沒有交接頁");
+    r = await req(DEV_PORT, "GET", "/");
+    say(r.status === 200 && /<meta name="robots" content="noindex">/.test(r.text), "工具頁一律帶 noindex（離線版不會被搜尋，帶著也沒關係）");
 
     console.log("── 課堂代碼：編譯、匯出、匯入要帶對代碼；看頁面與範例不用");
     for (const [what, headers] of [["沒帶", {}], ["帶錯", { "X-Babit-Code": "nope" }]]) {
@@ -116,7 +144,7 @@ const up = async (port) => {
     say(src.status === 404 && th.status === 404 && (await req(DEV_PORT, "GET", "/example?id=" + id)).text === GOOD, "主機資料夾裡「我的範例」的程式與縮圖，雲端版也不給讀（404）；一般的編譯站讀得到");
     const first = cl[0] || {};
     say((await req(CLOUD_PORT, "GET", "/example?id=" + encodeURIComponent(first.id))).text.includes("#define PANEL 8") &&
-        (await req(CLOUD_PORT, "GET", first.thumb || "/x")).status === 200, "官方範例的程式與縮圖照常給");
+        (await req(CLOUD_PORT, "GET", "/" + (first.thumb || "x"))).status === 200, "官方範例的程式與縮圖照常給");
 
     console.log("── 存進瀏覽器之前，名稱與尺寸的檢查還是編譯站做（POST /examples/check，只檢查不存）");
     for (const port of [CLOUD_PORT, DEV_PORT]) {
@@ -214,7 +242,8 @@ const up = async (port) => {
     console.log("── 設定不對就不啟動（開機時就發現，不是上課才發現）");
     for (const [what, env, re] of [
       ["雲端模式沒設課堂代碼", { BATOPIXEL_TARGET: "cloud", BATOPIXEL_ORIGINS: PUBLIC, BATOPIXEL_CLASS_CODE: "" }, /BATOPIXEL_CLASS_CODE/],
-      ["對外的網址寫錯", { BATOPIXEL_TARGET: "cloud", BATOPIXEL_ORIGINS: "class.example.test", BATOPIXEL_CLASS_CODE: CODE }, /BATOPIXEL_ORIGINS/]]) {
+      ["對外的網址寫錯", { BATOPIXEL_TARGET: "cloud", BATOPIXEL_ORIGINS: "class.example.test", BATOPIXEL_CLASS_CODE: CODE }, /BATOPIXEL_ORIGINS/],
+      ["工具頁的網址寫錯（結尾沒有 /）", { BATOPIXEL_TARGET: "cloud", BATOPIXEL_ORIGINS: PUBLIC, BATOPIXEL_PUBLIC_URL: SITE + "/babit/online", BATOPIXEL_CLASS_CODE: CODE }, /BATOPIXEL_PUBLIC_URL/]]) {
       const out = await new Promise((resolve) => {
         const child = spawn(process.execPath, [path.join(__dirname, "server.js")],
           { env: Object.assign({}, process.env, { BATOPIXEL_PORT: String(DEV_PORT - 1), BATOPIXEL_BIND: "127.0.0.1" }, env), stdio: ["ignore", "ignore", "pipe"] });

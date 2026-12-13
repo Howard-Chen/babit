@@ -43,7 +43,7 @@ const THREE = "  strip.fill(BLUE);\n  strip.dot(0, RED);\n  strip.dot(STRIP - 1,
   });
   // 第 i 顆燈正中間畫的顏色（照工具頁自己的排法 __bpStripLayout 找位置）
   const led = (i) => page.evaluate((i) => {
-    const c = document.getElementById("stripcv"), L = window.__bpStripLayout(window.__bp.mod._bp_strip_count());
+    const c = document.getElementById("stripcv"), L = window.__bpStripLayout(window.__bp.mod.stripCount);
     const p = L.at(i), d = c.getContext("2d").getImageData(Math.round(p.x + L.w / 2), Math.round(p.y + L.h / 2), 1, 1).data;
     return [d[0], d[1], d[2]].join();
   }, i);
@@ -107,7 +107,7 @@ const THREE = "  strip.fill(BLUE);\n  strip.dot(0, RED);\n  strip.dot(STRIP - 1,
 
     console.log("── 魔杖：程式有寫 #define WAND 才出現「揮魔杖」按鈕");
     const wandBtn = () => page.evaluate(() => { const b = document.getElementById("wandbtn"); return !!b && !b.hidden && b.offsetParent !== null; });
-    const firstPx = () => page.evaluate(() => { const m = window.__bp.mod, p = m._bp_framebuffer(); return Array.from(m.HEAPU8.subarray(p, p + 3)).join(); });
+    const firstPx = () => page.evaluate(() => { return Array.from((window.__bp.fb || []).slice(0, 3)).join(); });
     const frames = (n) => page.evaluate((n) => new Promise((r) => { const t0 = window.__bp.ticks; (function w() { window.__bp.ticks >= t0 + n ? r() : requestAnimationFrame(w); })(); }), n);
     say(!(await wandBtn()), "沒有用魔杖的程式：沒有「揮魔杖」按鈕");
     const WANDSK = '// 測試\n#define PANEL 8\n#define WAND ""\n#include "BatoPixel.h"\n\nint waves = 0;\n\nvoid setup() {\n  begin();\n}\n\nvoid loop() {\n  if (wand.waved()) waves++;\n  clear();\n  dot(0, 0, rgb(waves, 0, 0));\n  show();\n}\n';
@@ -132,7 +132,7 @@ const THREE = "  strip.fill(BLUE);\n  strip.dot(0, RED);\n  strip.dot(STRIP - 1,
       await page.reload({ waitUntil: "load" });
       await firstRun();
       await page.evaluate((name) => [...document.querySelectorAll(".card")].find((c) => c.querySelector(".cname").textContent === name).click(), EXNAME);
-      await page.waitForFunction(() => window.__bp.mod && window.__bp.mod._bp_wand_on && window.__bp.mod._bp_wand_on() === 1 && /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 });
+      await page.waitForFunction(() => window.__bp.mod && window.__bp.mod.wandOn === true && /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 });
       dialogs.length = 0; dismissNext = true;
       await page.click("#debug");
       await page.waitForFunction(() => document.querySelector(".right").classList.contains("dbg"), { timeout: 10000 }).catch(() => {});

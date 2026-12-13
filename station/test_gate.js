@@ -1,7 +1,7 @@
 // 請求把關的單元測試（不用開編譯站）：node station/test_gate.js
 // 把關＝誰送來的請求編譯站才收（gate.js）。離線版只收這台電腦上的工具頁；雲端版另外收「對外的網址」，
 // 而且會花力氣的請求要帶課堂代碼。整合起來的行為（真的開編譯站）在 test_security.js 與 test_cloud.js。
-const { parseOrigins, createGate, clientOf } = require("./gate.js");
+const { parseOrigins, parsePublicUrl, createGate, clientOf } = require("./gate.js");
 
 let bad = 0;
 const say = (ok, msg) => { if (!ok) bad++; console.log((ok ? "  ok   " : "  FAIL ") + msg); };
@@ -51,6 +51,32 @@ console.log("── 雲端版：另外收對外的網址");
   say(no(req("POST", { host: "class.bato.tw", origin: "http://class.bato.tw" }), 403), "Origin 是 http 的同一個網域（不是設定的 https）：403");
   say(no(req("POST", { host: "class.bato.tw", origin: "https://evil.example" }), 403) && no(req("GET", { host: "evil.example" }), 403), "別的網站、別的網域：403");
   say(no(req("GET", { host: "class.bato.tw:8930" }), 403), "對外的網域加上編譯站的連接埠：403（設定的網址沒有連接埠）");
+}
+
+console.log("── 工具頁放在別的網站底下（BATOPIXEL_PUBLIC_URL，2026-12-13 起 https://bato.tw/babit/online/，官網的 Worker 轉過來）");
+{
+  let p = parsePublicUrl("");
+  say(p === null, "沒設定：沒有");
+  p = parsePublicUrl(" https://Bato.tw/babit/online/ ");
+  say(!!p && p.origin === "https://bato.tw" && p.url === "https://bato.tw/babit/online/", "讀成網站（origin）與完整網址：" + (p && p.origin + "、" + p.url));
+  for (const [what, text] of [["結尾沒有 /", "https://bato.tw/babit/online"], ["沒寫 https://", "bato.tw/babit/online/"], ["帶參數", "https://bato.tw/babit/online/?a=1"],
+                              ["帶 #", "https://bato.tw/babit/online/#c"], ["帶帳號", "https://a:b@bato.tw/babit/online/"], ["不是網頁的協定", "ftp://bato.tw/x/"], ["兩個", "https://bato.tw/a/,https://bato.tw/b/"]]) {
+    const why = thrown(() => parsePublicUrl(text));
+    say(/BATOPIXEL_PUBLIC_URL/.test(why), `${what}（${text}）：直接報錯「${why.split("\n")[0]}」`);
+  }
+  const gate = createGate({ port: 8930, origins: "https://online.bato.tw", publicUrl: "https://bato.tw/babit/online/", classCode: "abc" });
+  const via = { host: "online.bato.tw", "x-babit-code": "abc" };
+  say(gate(req("POST", Object.assign({ origin: "https://bato.tw", "sec-fetch-site": "same-origin" }, via))) === null,
+      "經官網轉來的（Host 是通道的網域、Origin 是 https://bato.tw、同網站送的）：收");
+  say(gate(req("POST", Object.assign({ origin: "https://online.bato.tw", "sec-fetch-site": "same-origin" }, via))) === null, "直接開 online.bato.tw 的工具頁送的：照收");
+  const r1 = gate(req("POST", Object.assign({ origin: "https://bato.tw", "sec-fetch-site": "same-site" }, via)));
+  say(!!r1 && r1.status === 403, "官網的別的頁面直接對 online.bato.tw 送（Sec-Fetch-Site: same-site）：403");
+  const r2 = gate(req("POST", { host: "bato.tw", origin: "https://bato.tw", "x-babit-code": "abc" }));
+  say(!!r2 && r2.status === 403, "Host 是 bato.tw（官網的網址只當 Origin 收，不當 Host 收）：403");
+  const r3 = gate(req("POST", Object.assign({ origin: "https://evil.example" }, via)));
+  say(!!r3 && r3.status === 403, "別的網站：照樣 403");
+  const r4 = createGate({ port: 8930, origins: "https://online.bato.tw", classCode: "abc" })(req("POST", Object.assign({ origin: "https://bato.tw" }, via)));
+  say(!!r4 && r4.status === 403, "沒設 BATOPIXEL_PUBLIC_URL：Origin 是 https://bato.tw 也不收（跟以前一樣）");
 }
 
 console.log("── 課堂代碼：會花力氣的請求（GET／HEAD 以外）要帶對");

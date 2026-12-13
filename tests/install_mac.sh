@@ -4,7 +4,7 @@
 #   i5 隨身碟名稱有空格　c1 下載程式失敗後重跑　c2 git、emsdk 解壓到一半後重跑
 #   i6 M 系列 Mac 沒裝 Rosetta（自己裝、要密碼、裝不起來、從管線讀進來）　i7 桌面上的 babit.command 是 symlink
 #   u4 壓縮檔複製到電腦就說「可以拔下來」、之後的程式不在隨身碟上跑　u5 Mac安裝.command 拔掉隨身碟後不再讀自己
-#   u6 安裝程式只下載到一半
+#   u6 安裝程式只下載到一半　k1 隨身碟的 ota_code.txt（無線上傳的代碼）
 # 用法：bash tests/install_mac.sh（BABIT_TEST_DIR 改暫存位置）。用連接埠 8936。
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,6 +56,21 @@ D="$WORK/i5"; fake_arduino_done "$D"
 out="$(BABIT_PACK="$PACK" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/i5.log"
 echo "$out" | grep -q "網頁預覽編譯器測試失敗" && [ -f "$D/station/server.js" ]
 check $? "I5 隨身碟名稱有空格：找得到安裝包裡的每個壓縮檔，裝到網頁預覽那一步"
+
+# K1：無線上傳的代碼（2026-12-09）。安裝包裡有 ota_code.txt 就複製成 local/ota_code.txt（已經有也蓋過去）；沒有就略過、原本的留著；不印代碼
+D="$WORK/k1"; fake_arduino_done "$D"
+printf '  K1-First-Code\r\n' > "$PACK/ota_code.txt"
+out="$(BABIT_PACK="$PACK" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/k1-a.log"
+[ "$(tr -d ' \r\n' < "$D/local/ota_code.txt" 2>/dev/null)" = "K1-First-Code" ] && echo "$out" | grep -q "代碼" && ! echo "$out" | grep -q "K1-First-Code"
+check $? "K1 安裝包有 ota_code.txt：複製成 local/ota_code.txt，畫面上不印代碼"
+printf 'K1-Second-Code\n' > "$PACK/ota_code.txt"
+out="$(BABIT_PACK="$PACK" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/k1-b.log"
+[ "$(tr -d ' \r\n' < "$D/local/ota_code.txt" 2>/dev/null)" = "K1-Second-Code" ]
+check $? "K1 重跑、隨身碟帶的是新的代碼：蓋過去"
+rm -f "$PACK/ota_code.txt"
+out="$(BABIT_PACK="$PACK" BABIT_DEST="$D" BABIT_REPO="$HERE" run_install)"; echo "$out" > "$WORK/k1-c.log"
+[ "$(tr -d ' \r\n' < "$D/local/ota_code.txt" 2>/dev/null)" = "K1-Second-Code" ] && ! echo "$out" | grep -q "代碼" && echo "$out" | grep -q "網頁預覽編譯器測試失敗"
+check $? "K1 安裝包沒有 ota_code.txt：略過（原本的留著），照樣往下裝"
 
 # M1、M2：Mac 內建的 bash 是 3.2、用的是 macOS 的語系，這兩個坑在 Git Bash（bash 5）跑不出來，改用讀程式的方式擋。
 #   2026-12-03 學員的 Mac 貼一行指令安裝，一開始就停在「bash: line 44: DEST?: unbound variable」，兩個坑一起踩到：

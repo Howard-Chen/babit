@@ -2,7 +2,11 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
-<title>Babit 工具</title>
+<!-- 手機：照手機的寬度排（直式兩頁，見最下面的 @media）；maximum-scale=1：點輸入框時 iPhone 不自動放大（雙指照樣可以放大） -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<!-- 雲端版在官網底下（https://bato.tw/babit/online/）：不給搜尋引擎收（離線版不會被搜尋，帶著也沒關係） -->
+<meta name="robots" content="noindex">
+<title>巴比特工具</title>
 <style>
   * { box-sizing: border-box; }
   /* 復古儀器風：淺灰機身面板、象牙白方形鍵帽、琥珀／橘色指示鍵、黑色凹陷顯示窗；右側預覽區是深一階的淺灰面板。
@@ -32,7 +36,11 @@
   body { margin:0; height:100vh; display:grid; grid-template-columns:1fr 540px;
          background:var(--panel); color:var(--ink); font-family:system-ui,sans-serif; }
   .left { display:flex; flex-direction:column; padding:20px; gap:12px; min-width:0; }
-  h1 { font-size:15px; font-weight:500; margin:0; }
+  h1 { font-size:15px; font-weight:500; margin:0; display:flex; align-items:center; }
+  /* 標題「巴比特工具」（巴特 2026-12-08）：品牌的 851 字型轉成向量外框放在頁面裡，不帶字型檔（離線版也顯示得出來）。
+     .sr 是看不到的字：給螢幕報讀和自動測試讀 */
+  h1 .wm { height:22px; width:auto; display:block; fill:var(--ink); }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   textarea { flex:1; background:var(--window); color:var(--window-ink); border:1px solid #000;
              border-radius:4px; padding:14px; font-family:Consolas,monospace;
              font-size:14px; line-height:1.5; resize:none; outline:none;
@@ -49,7 +57,7 @@
            box-shadow:inset 0 0 0 1px var(--kl), 0 1px 0 var(--ke), 0 2px 3px rgba(0,0,0,.28); }
   button:focus-visible { outline:2px solid var(--amber); outline-offset:3px; }
   #run { --face:var(--amber); --kl:#a8780c; --ke:#b5850f; }
-  /* 字加一圈深色細邊：黃色的 ⚡ 在橘色鍵上才看得清楚 */
+  /* USB 上傳：亮橘鍵；字加一圈深色細邊，在橘色鍵上才看得清楚 */
   #flash { --face:var(--orange); --kl:var(--orange-line); --ke:var(--orange-edge);
            text-shadow:0 0 1px rgba(70,30,0,.9), 0 0 1px rgba(70,30,0,.9); }
   .mini { padding:7px 14px; font-size:13px; }
@@ -58,12 +66,156 @@
              transform:translateY(2px);
              box-shadow:inset 0 0 0 1px var(--kl), inset 0 2px 4px rgba(0,0,0,.18), 0 1px 0 var(--ke); }
   button:disabled { opacity:.5; cursor:default; }
-  #status, #fwstat { font-size:13px; color:var(--ink2); }
+  #status { font-size:13px; color:var(--ink2); }
+  /* 無線上傳（試做）：編譯站有開才出現。按鈕用品牌的淡紫色（#757EB7，巴特 2026-12-08：跟 USB 上傳的橘色分開）；配對碼是一塊平的標籤，點一下可以改 */
+  #ota[hidden], #pair[hidden], #otabox[hidden], #flash[hidden], #debug[hidden], #tilt[hidden] { display:none; }
+  #otabox { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+  #otabox button { white-space:nowrap; }
+  #ota { --face:#757EB7; --kl:#4a528c; --ke:#555d9a; color:#fff;
+         text-shadow:0 0 1px rgba(25,28,70,.95), 0 0 1px rgba(25,28,70,.95); }
+  #pair { --face:#c4c2ba; --kl:transparent; --ke:transparent; box-shadow:none; font-weight:500; }
+  /* 狀態標籤（2026-12-06 巴特定）：一顆小標籤，同一時間只顯示一種，每種有圖示；只有「上傳完成」是綠色。
+     位置（巴特 2026-12-08）：動作列下面那一行的最左邊，就是原本寫「✓ 執行中」的地方，取代那一句（原本放在動作列最右邊）。
+     細節（韌體大小、各段秒數）放在 #fwstat／#otastat，滑鼠移上去看得到 */
+  #pillbox { display:inline-flex; align-items:center; }
+  #fwstat, #otastat { display:none; }
+  #pill { display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; font-size:13px; font-weight:700;
+          white-space:nowrap; border:1px solid #8f8b7e; background:#e4e2da; color:#4a4943; }
+  #pill[hidden] { display:none; }
+  #pill .pi { font-size:14px; line-height:1; }
+  #pill[data-state=busy] .pi { display:inline-block; animation:spin 1.2s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #pill[data-state=ready] { background:#d3e3f5; border-color:#3c6ea8; color:#1d3f6b; }
+  #pill[data-state=wait]  { background:#f6e2a8; border-color:#a8780c; color:#5a3d00; }
+  #pill[data-state=done]  { background:#cfe6c2; border-color:#4f8a3c; color:#1f4a12; }
+  #pill[data-state=fail]  { background:#f2c4be; border-color:#b1564d; color:#7a1a12; }
+  #pill .pbar { display:none; width:44px; height:6px; border-radius:3px; background:#b9b6ab; overflow:hidden; }
+  #pill[data-state=up] .pbar { display:inline-block; }
+  #pill .pbar i { display:block; height:100%; width:var(--pct, 0%); background:#3c6ea8; }
+  /* 配對碼的輸入框（巴特 2026-12-08：原本在動作列下面展開一大塊，太大）：直接在「無線上傳」右邊、原本那一顆的位置長出來
+     （那一顆先收起來），一小排：輸入框、確定、取消；說明小字（#pairnote）出現在狀態那一行、標籤的右邊，暫時取代那一行原本的小字——
+     不另外多一行，點開時其他東西的位置才不會動（巴特 2026-12-08：原本多一行，整個畫面會往上晃）。
+     只在第一次按「無線上傳」、點「填入燈板配對碼」或「燈板 4827」時出現 */
+  #pairbox { display:inline-flex; align-items:center; gap:6px; }
+  #pairbox[hidden], #pairerr[hidden], #pairnote[hidden] { display:none; }
+  #pairin::placeholder, #codein::placeholder { font:500 12px/1.4 sans-serif; letter-spacing:0; color:#8f8b7e; }
+  #pairin, #codein { width:4.6em; font:700 16px/1 Consolas, monospace; letter-spacing:.2em; padding:6px; text-align:center;
+            background:var(--window); color:var(--window-ink); border:1px solid #000; border-radius:4px; caret-color:var(--amber); }
+  #pairok, #codeok { --face:var(--amber); --kl:#a8780c; --ke:#b5850f; }
+  /* 無線上傳的代碼（2026-12-09 巴特定）：編譯站沒有代碼、又可以輸入（/ota/config 的 askCode）時，第一次按「無線上傳」先問。
+     跟配對碼的輸入框同一個樣子、同一個位置（「無線上傳」右邊，配對碼那一顆先收起來），說明小字也一樣暫時取代狀態那一行的小字：
+     點開時其他東西的位置不動。代碼比配對碼長，框寬一點、字距小一點 */
+  #codebox { display:inline-flex; align-items:center; gap:6px; }
+  #codebox[hidden], #codeerr[hidden], #codenote[hidden] { display:none; }
+  #codein { width:9em; letter-spacing:.05em; }
+  /* Wi-Fi 設定（巴特 2026-12-08）：「無線上傳」那一組最右邊一顆小鍵；按了浮出一個框（<dialog>，在最上層、不佔版面：
+     點開時其他元件的位置不動）。框跟機身同一種灰、黑色凹陷的輸入框、鍵帽同一種樣子；主要的「寫進燈板」用琥珀色（跟「確定」一樣） */
+  #wifi[hidden], #wifinow[hidden], .wfrow .wfdel[hidden] { display:none; }
+  #wifidlg { width:min(560px, calc(100vw - 24px)); padding:0; border:0; border-radius:6px; background:var(--panel); color:var(--ink);
+             box-shadow:0 0 0 1px var(--line), inset 0 2px 0 rgba(255,255,255,.5), 0 14px 34px rgba(0,0,0,.45); }
+  #wifidlg::backdrop { background:rgba(20,20,18,.35); }
+  #wifidlg .wfhead { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px;
+                     border-bottom:1px solid var(--key-line); font-size:15px; }
+  #wifidlg .wfbody { padding:12px 16px 16px; display:flex; flex-direction:column; gap:10px; }
+  #wifidlg .wfnote { margin:0; font-size:12px; line-height:1.6; color:var(--ink2); }
+  #wifirows { display:flex; flex-direction:column; gap:6px; max-height:46vh; overflow:auto; padding:2px 2px 4px; }
+  .wfrow { display:flex; align-items:center; gap:6px; }
+  .wfrow input { flex:1; min-width:0; font:14px/1.3 system-ui, sans-serif; padding:7px 8px; background:var(--window); color:var(--window-ink);
+                 border:1px solid #000; border-radius:4px; caret-color:var(--amber); }
+  .wfrow input::placeholder { color:#8f8b7e; }
+  .wfrow .wfpw { flex:1; min-width:0; display:flex; gap:4px; }
+  .wfrow .mini { padding:6px 9px; }
+  .wfrow .wfeye.on { --face:var(--lit); --kl:var(--lit-line); --ke:var(--lit-edge); }
+  #wifidlg .wfbar { display:flex; align-items:center; gap:10px; }
+  #wifidlg .wfgap { flex:1; }
+  #wifiwrite { --face:var(--amber); --kl:#a8780c; --ke:#b5850f; }
+  #wifimsg { font-size:13px; min-height:1.4em; color:var(--ink2); }
+  #wifimsg.ok { color:#1f4a12; font-weight:700; }
+  #wifimsg.err { color:#a3261c; font-weight:700; }
+  #wifinow { display:flex; align-items:center; justify-content:space-between; gap:8px 12px; flex-wrap:wrap; font-size:13px;
+             border-top:1px solid var(--key-line); padding-top:10px; }
+  #wifidlg .wfread { display:flex; justify-content:flex-end; }
+  /* 配對碼（巴特 2026-12-09）：Wi-Fi 設定的框裡，連上燈板後顯示這塊的配對碼（改過的標明）；這一批有兩塊同號就提醒、打開改號的地方 */
+  #pcnow[hidden], #pcwarn[hidden], #pcset[hidden], #pcbatch[hidden], #pcauto[hidden] { display:none; }
+  #pcnow, #pcbatch { display:flex; align-items:center; justify-content:space-between; gap:8px 12px; flex-wrap:wrap; font-size:13px; }
+  #pcnow { border-top:1px solid var(--key-line); padding-top:10px; }
+  #pcnum { font:700 16px/1 Consolas, monospace; letter-spacing:.15em; }
+  #pcmark { margin-left:4px; color:var(--ink2); }
+  #pcnow .pcbtns { display:flex; gap:6px; }
+  #pcwarn { font-size:13px; font-weight:700; color:#a3261c; }
+  #pcset { display:flex; align-items:center; gap:6px; font-size:13px; }
+  #pcnew { width:4.6em; font:700 16px/1 Consolas, monospace; letter-spacing:.2em; padding:6px; text-align:center;
+           background:var(--window); color:var(--window-ink); border:1px solid #000; border-radius:4px; caret-color:var(--amber); }
+  #pcsave { --face:var(--amber); --kl:#a8780c; --ke:#b5850f; }
+  #pcbatch { color:var(--ink2); }
+  #pairnote, #codenote { font-size:12px; color:var(--ink2); }
+  #pairnote .perr, #codenote .perr { color:#a3261c; margin-right:10px; }
+  /* 動作列下面的一行：最左邊是狀態標籤，後面接一行小字——剛做了什麼（已複製、已存、為什麼失敗、上傳花了幾秒…），最右邊是「匯入 zip」「除錯模式」。
+     「編譯中…」「✓ 執行中」這兩句標籤已經說了，不顯示（.quiet：字還在，自動測試靠它等；看得到的只剩標籤） */
+  .msgs { display:flex; gap:8px 12px; align-items:center; flex-wrap:wrap; }
+  .msgs:has(#pairnote:not([hidden])) #status, .msgs:has(#codenote:not([hidden])) #status { display:none; }   /* 配對碼的說明出來時，原本那一行小字先讓位（不多佔一行） */
+  #status.quiet { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  /* 分頁列：左邊分頁「程式／歐巴助教」（貼著下面的面板，所以把跟下一塊的間距收掉），右邊目前作品的名稱（改過標「改過」）、「複製給 AI 的說明」（最前面）、存檔鍵
+     （官方範例、空白作品叫「存成我的範例」，自己的範例叫「存回」）、「匯出 Arduino 資料夾」（巴特 2026-12-08：從程式區下面搬上來）。
+     放不下時右邊這一排自己換行、往上長；切到歐巴助教分頁時這幾顆不顯示（它們是程式那一頁的） */
+  .tabhead { display:flex; align-items:flex-end; gap:8px; min-height:34px; margin-bottom:-12px; }
+  .workbar { flex:1; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:6px 8px; min-width:0; padding-bottom:8px; }
+  body:not(.mob) .workbar.obaon button { display:none; }
+  #workname { font-size:13px; color:var(--ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:280px; }
+  #dirty { font-size:13px; color:#8a4b00; white-space:nowrap; }
+  #dirty[hidden], #codepanel[hidden] { display:none; }
+  #save:disabled { opacity:.45; }
+  #saveas[hidden] { display:none; }
+  #saveas { font-weight:500; }
+  /* 程式分頁：編輯區。下面那一列（.codefoot）電腦版是空的；手機版把「複製給 AI 的說明」放在這裡（最上面一排放不下） */
+  #codepanel { flex:1; min-height:0; display:flex; flex-direction:column; gap:10px; }
+  .codefoot { display:flex; gap:10px; flex-wrap:wrap; }
+  .codefoot:empty { display:none; }
+  /* 手機版才用的：編輯頁最上面一排（‹ 範例、作品名稱、存檔）、列表頁的尺寸 */
+  .mtop, .listhead { display:none; }
   .pill { font-size:12px; color:#8a4b00; }
   #log { max-height:180px; overflow:auto; background:var(--window); border:1px solid #000;
          color:var(--red); border-radius:4px; padding:12px; margin:0; width:100%;
          font-family:Consolas,monospace; font-size:12px; white-space:pre-wrap;
          box-shadow:0 0 0 1px var(--line), inset 0 2px 8px rgba(0,0,0,.7); }
+  /* 歐巴助教（雲端版：帶著課堂代碼打開而且老師打開了才出現；開發版一直都在）：程式區上面一排分頁「程式／歐巴助教」，對話取代程式區，下面的按鈕和範例區不變 */
+  /* 分頁的樣子（巴特 2026-12-08，參考 Chrome 的分頁）：沒有框線、沒有色條。選中的那一頁是一塊上面圓角的底色，跟它下面的面板同一個顏色、
+     接在一起（「程式」是編輯區的黑、「歐巴助教」是對話框的灰），右下角一個往外的小圓角；沒選中的只有字，滑鼠移上去淡淡亮一下 */
+  .tabs { flex:none; display:flex; gap:2px; align-items:flex-end; }
+  .tabs[hidden], .obapanel[hidden] { display:none; }
+  .tabs .tab { --face:transparent; --tabc:transparent; background:var(--tabc); color:var(--ink2); padding:8px 20px 9px; font-size:14px; font-weight:500;
+               border:0; border-radius:10px 10px 0 0; box-shadow:none; position:relative; }
+  .tabs .tab:hover:not(.on) { --tabc:rgba(255,255,255,.3); }
+  .tabs .tab:active:not(:disabled) { transform:none; box-shadow:none; }
+  .tabs .tab.on { font-weight:700; z-index:1; margin-bottom:-2px; padding-bottom:11px; }   /* 往下多蓋 2px：蓋住面板自己的邊，看起來是同一塊 */
+  #tabcode.on { --tabc:var(--window); color:var(--window-ink); }
+  #taboba.on { --tabc:var(--panel2); color:var(--ink); }
+  .tabs .tab.on::after, .tabs .tab.on:not(:first-child)::before { content:""; position:absolute; bottom:2px; width:10px; height:10px; pointer-events:none; }
+  .tabs .tab.on::after { right:-10px; background:radial-gradient(circle at 100% 0, transparent 9.5px, var(--tabc) 10px); }
+  .tabs .tab.on:not(:first-child)::before { left:-10px; background:radial-gradient(circle at 0 0, transparent 9.5px, var(--tabc) 10px); }
+  /* 有分頁時，下面面板的左上角是直角（分頁從那裡接上去） */
+  .tabhead:has(.tabs:not([hidden])) ~ #codepanel #code, .tabhead:has(.tabs:not([hidden])) ~ .obapanel { border-top-left-radius:0; }
+  /* 有分頁時程式區不要外面那一圈框線和內陰影（巴特 2026-12-09：分頁跟程式區左邊錯開一點點）：那一圈比分頁寬 1 像素、顏色也不一樣，
+     接起來會有一階；拿掉之後分頁和程式區是同一塊平的黑 */
+  .tabhead:has(.tabs:not([hidden])) ~ #codepanel #code { box-shadow:none; border-color:var(--window); }
+  .obapanel { flex:1; min-height:0; display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:4px;
+         background:var(--panel2); box-shadow:none; }   /* 沒有框線：跟上面選中的分頁是同一塊（巴特 2026-12-08） */
+  .obahead { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+  #obawork { font-size:13px; color:var(--ink2); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .obalog { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:8px; }
+  .onote { font-size:13px; color:var(--ink2); line-height:1.5; }
+  .obaoff { padding:8px 10px; border-radius:4px; background:#f6e2a8; color:#5a3d00; }
+  .obaoff[hidden] { display:none; }
+  .bub { max-width:82%; padding:8px 12px; border-radius:10px; font-size:14px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .bub.me { align-self:flex-end; background:#f6dfa6; }
+  .bub.oba { align-self:flex-start; background:#fbfaf6; box-shadow:0 0 0 1px var(--line); }
+  .bub.err { align-self:flex-start; background:#f6dcd8; color:#8f2118; }
+  .bub.note, .bub.wait { align-self:flex-start; padding:2px 4px; font-size:13px; color:var(--ink2); }
+  .obain { display:flex; gap:8px; align-items:flex-end; }
+  #obamsg { flex:1; min-height:46px; max-height:140px; resize:vertical; background:#fbfaf6; color:var(--ink); white-space:pre-wrap;
+            font-family:system-ui,sans-serif; font-size:14px; padding:8px 10px; caret-color:var(--ink);
+            box-shadow:0 0 0 1px var(--line), inset 0 1px 3px rgba(0,0,0,.15); border:0; }
+  #obasend { --face:var(--amber); --kl:#a8780c; --ke:#b5850f; }
   .right { display:flex; flex-direction:column; align-items:center;
            justify-content:center; gap:14px; background:var(--panel2); padding:16px;
            box-shadow:inset 2px 0 0 #b1afa6; }
@@ -101,10 +253,10 @@
   /* 小螢幕的筆電（1366×768、1280×720）：燈板預覽和文字視窗跟著畫面的高度縮，旋鈕按鈕那一排（和開麥克風之後的音量儀表）
      才不會被擠到畫面下面。--room＝畫面高度扣掉其他固定的部分（說明列、零件清單、旋鈕按鈕、間距；儀表開著再扣掉它），
      燈板預覽拿一半（100–200），剩下的給文字視窗（80–300）；夠高的畫面（約 780 以上）就是原本的 200 和 300。
-     281＝上下留白 32＋間距 44＋說明列 34＋零件清單 90＋旋鈕按鈕 65＋餘裕 16；儀表再加 116。
+     331＝上下留白 32＋間距 44＋說明列 34＋零件清單 90＋旋鈕按鈕 65＋麥克風測試音那一排 50＋餘裕 16；儀表再加 116。
      矮的畫面改成靠上排：1280 寬時左邊那一欄比畫面高，置中的話右邊這一欄會被往下推到畫面外 */
-  .right.dbg { --room:calc(100vh - 281px); --cv:clamp(100px, calc(var(--room) * 0.5), 200px); }
-  .right.dbg:has(.meter.on) { --room:calc(100vh - 397px); }
+  .right.dbg { --room:calc(100vh - 331px); --cv:clamp(100px, calc(var(--room) * 0.5), 200px); }
+  .right.dbg:has(.meter.on) { --room:calc(100vh - 447px); }
   @media (max-height:780px) { .right.dbg { justify-content:flex-start; } }
   .right.dbg canvas#m { width:var(--cv); height:var(--cv); }
   .right.dbg #serialout { height:clamp(80px, calc(var(--room) - var(--cv)), 300px); }
@@ -138,8 +290,8 @@
   #beat { width:9px; height:9px; border-radius:50%; background:#3b2b29; }
   #beat.hit { background:var(--red); box-shadow:0 0 6px var(--red); }
   /* 範例卡片：縮圖是編譯站跑出來的 sprite（28 格），用 CSS steps() 播放 */
-  .gallery { border-top:1px solid var(--line); padding-top:10px; }
-  .gtitle { font-size:12px; color:var(--ink2); margin-bottom:8px; }
+  /* 範例區上面不再有標題那一句和黑線（巴特 2026-12-08：省空間，讓程式區大一點）；「匯入 zip」「除錯模式」搬到狀態那一行的右邊 */
+  .gallery { }
   .cards { display:flex; gap:10px; overflow-x:auto; padding-bottom:4px; }
   /* 卡片只有縮圖和標題（說明放在滑鼠提示），每一組排成兩排：範例多了以後不用一直左右拖（2026-11-24）。
      卡片是 <button>：瀏覽器預設把按鈕內容垂直置中，改成直向 flex，內容一律從頂端排。
@@ -170,22 +322,20 @@
   #warn { background:#efe0b0; border:1px solid #a8780c; color:#4a3300; border-radius:4px;
           padding:8px 12px; font-size:13px; line-height:1.5; white-space:pre-line; }
   #logwrap[hidden], #warn[hidden] { display:none; }
-  /* 範例分組：同一列橫向捲動，每組上面一行分類名，組與組之間一條細線 */
+  /* 範例分組（巴特 2026-12-08）：只分「內建範例」「我的範例」兩組，不照資料夾分基本／感測器／聖誕。同一列橫向捲動，每組上面一行名稱，組與組之間一條細線 */
   .group { flex:0 0 auto; display:flex; flex-direction:column; gap:6px; }
   .group + .group { border-left:1px solid var(--key-line); padding-left:10px; }
   .glabel { font-size:11px; color:var(--ink2); }
   .gcards { display:grid; grid-auto-flow:column; grid-template-rows:repeat(2, auto); gap:10px; justify-content:start; }   /* 兩排：由上而下、再往右 */
-  /* 標題列：右邊放「複製給 AI 的說明」；範例標題列：右邊放「＋ 新增範例」 */
+  /* 標題列；範例標題列：右邊放「匯入 zip」「除錯模式」 */
   .top { display:flex; align-items:center; justify-content:space-between; gap:12px; }
   /* 標題旁邊的小字：現在是哪個部署目標、哪一版（開發版／離線版／雲端版 · 來源 commit · 日期） */
   .ver { font-size:11px; color:var(--ink2); margin-right:auto; white-space:nowrap; }
   .ver[hidden] { display:none; }
-  .gtitle { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  /* 選到「我的範例」的卡片時多出「🗑 刪除」，程式改過再多「💾 存回」（官方範例沒有這兩顆） */
-  .gbtns { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+  .gbtns { margin-left:auto; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
   .gbtns [hidden] { display:none; }
-  /* 新增範例：平常收起來，按「＋ 新增範例」才展開（沿用原本硬體設定面板的樣子） */
-  #addex.on { --face:var(--lit); --kl:var(--lit-line); --ke:var(--lit-edge); }
+  /* 存成我的範例：平常收起來，按分頁列右邊的「存成我的範例」才展開，在這裡取名字 */
+  #save.on { --face:var(--lit); --kl:var(--lit-line); --ke:var(--lit-edge); }
   #addpanel { border:1px solid var(--line); border-radius:8px; padding:14px 16px;
               display:grid; gap:10px; font-size:13px; box-shadow:0 0 0 1px var(--line); }
   #addpanel[hidden] { display:none; }
@@ -196,26 +346,156 @@
   #addpanel .note { color:var(--ink2); font-size:12px; }
   #addpanel .err { color:#a3261c; font-size:12px; white-space:pre-line; }
   #addpanel .err[hidden] { display:none; }
+  /* 範例卡片外面包一層：自己的範例在右上角多一顆刪除（卡片本身是按鈕，按鈕裡面不能再放按鈕） */
+  /* 疊法用 grid（不用 position）：卡片的 offsetLeft／offsetTop 照舊是相對範例區算的 */
+  .cardw { display:grid; }
+  .cardw > * { grid-area:1 / 1; }
+  /* 刪除（巴特 2026-12-08 從幾種樣子裡選的 A）：右上角掛一顆鏽橘色（品牌色 #C8481B）的圓形徽章、白色叉叉，凸出卡片角落一點，一直顯示。
+     用負的 margin 往外推（.cardw 不能加 position：卡片的 offsetLeft／offsetTop 要照舊相對範例區算） */
+  .cardw .del { justify-self:end; align-self:start; margin:-8px -8px 0 0; z-index:1; width:22px; height:22px; padding:0; border-radius:50%;
+                --face:#c8481b; color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 3px rgba(0,0,0,.45); }
+  .cardw .del:hover { --face:#a83a14; }
+  .cardw .del:active:not(:disabled) { transform:none; box-shadow:0 1px 2px rgba(0,0,0,.45); }
+  .cardw .del svg { display:block; }
+  /* 第一張卡片「空白作品」：虛線框、縮圖的位置是一個大的＋ */
+  .card.blank { border-style:dashed; border-color:var(--ink2); }
+  .card.blank .thumb { animation:none; display:flex; align-items:center; justify-content:center; font-size:40px; color:#8f8b7e; background:#e8e6de; box-shadow:none; }
+  /* 預覽區：旋鈕、按鈕下面一條線，再來是麥克風、測試音（預覽時用的功能，2026-12-06 搬過來） */
+  .audiorow { width:480px; display:flex; justify-content:center; gap:10px; padding-top:12px; border-top:1px solid #b1afa6; }
+  #tilt { display:none; }
+  .blankw { flex:0 0 auto; display:flex; flex-direction:column; gap:6px; }
+  .bspace { height:15px; }
+
+  /* ── 動作列排一排還是兩排（巴特 2026-12-10）：由 fitBar（程式）決定，只看視窗寬度、不看裡面現在開了什麼。
+     一排放不下「無線上傳」那一組最寬的樣子，那一組就一律排到第二排（.two）；打開配對碼、代碼的輸入框時動作列才不會多一行、程式區不會變矮 */
+  .bar.two #otabox { flex-basis:100%; }
+  /* 狀態那一行（電腦版）：小字（剛做了什麼、配對碼／代碼的說明）在標籤和右邊兩顆鍵中間，長的就在原地折成兩行，
+     不把「匯入 zip」「除錯模式」擠到下一行（巴特 2026-12-10：原本 1024、1280 寬打開輸入框時說明太長，整個畫面往上擠）。
+     那一格太窄（不到 160）才整句換到下一行 */
+  @media (min-width:720px) {
+    #status, #pairnote, #codenote { flex:1 1 160px; min-width:0; line-height:1.25; overflow-wrap:anywhere; }
+    .gbtns > button { flex:none; white-space:nowrap; }
+  }
+  /* ── 中間寬度（720–1279，巴特 2026-12-10：「視窗寬 720–1000 版面擠在一起」）──────────────────────
+     1280 以上（電腦版）和 720 以下（手機版）巴特看過、接受了，這一段只管中間；排法照 1280 寬的樣子往下延伸：
+     · 預覽區跟著視窗變窄（720 寬 280、1280 寬 540，中間照比例），燈板預覽跟著縮小，程式那一欄才放得下
+     · 分頁列固定兩排（跟 1280 寬一樣）：上面一排「複製給 AI 的說明、作品名稱、存檔」（名稱太長就「…」），下面一排左邊分頁、右邊「匯出 Arduino 資料夾」
+     · 動作列兩排（見上面的 .two）；代碼的輸入框窄一點，第二排放得下「無線上傳＋代碼輸入框」
+     · 打開輸入框時說明小字用整行（「匯入 zip」「除錯模式」先收起來，關掉輸入框就回來），不多一行
+     · 900 以下「匯入 zip」「除錯模式」只留圖示（滑鼠移上去看得到說明），狀態那一行的字才有地方 */
+  @media (min-width:720px) and (max-width:1279px) {
+    body { grid-template-columns:minmax(0, 1fr) clamp(280px, calc(46.43vw - 54.3px), 540px); }
+    .ver { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+    .right { padding:16px 12px; }
+    .right canvas#m { width:min(480px, 100%); height:auto; }
+    .stripbox, .serial, .meter, .audiorow { width:min(480px, 100%); }
+    #stripcv { width:100%; height:auto; }
+    .inputs { flex-wrap:wrap; justify-content:center; row-gap:10px; }
+    .tabhead { flex-direction:column-reverse; align-items:stretch; gap:10px; position:relative; }
+    .tabs { align-self:flex-start; }
+    .workbar { flex:none; flex-wrap:nowrap; padding-bottom:0; }
+    .workbar > button, #dirty { flex:none; white-space:nowrap; }
+    .tabhead:has(.tabs:not([hidden])) #exexport { position:absolute; right:0; bottom:8px; }
+    .tabhead:has(.tabs[hidden]) .workbar { flex-wrap:wrap; padding-bottom:8px; }   /* 沒有分頁（雲端版沒開歐巴助教）：照原本自己折行，最後一排跟程式區留一點距離 */
+    #codein { width:7em; }
+    /* 收起來的時候寬度歸零、看不見，高度照舊撐著那一行：說明只有一行時，那一行也不會變矮（程式區不會往下長一點點） */
+    .msgs:has(#pairnote:not([hidden])) .gbtns, .msgs:has(#codenote:not([hidden])) .gbtns { visibility:hidden; width:0; min-width:0; overflow:hidden; flex-wrap:nowrap; margin-left:0; }
+    #obareset, #copylog { flex:none; white-space:nowrap; }
+    /* 除錯模式：預覽區窄，說明、零件清單、旋鈕按鈕都多折幾行（720 寬約多 145、1100 寬約多 25），燈板預覽和文字視窗再讓出這麼多，
+       右邊才不會被撐得比畫面高（算法見上面「小螢幕的筆電」那一段） */
+    .right.dbg { --room:calc(100vh - 361px - clamp(0px, calc((1100px - 100vw) * 0.32), 130px)); }
+    .right.dbg:has(.meter.on) { --room:calc(100vh - 477px - clamp(0px, calc((1100px - 100vw) * 0.32), 130px)); }
+  }
+  @media (min-width:720px) and (max-width:899px) {
+    .gbtns .lbl { display:none; }
+  }
+  /* 預覽區窄到旋鈕、按鈕、聲音排不成一排時：旋鈕自己一排，按鈕和聲音在下面一排（不要剩聲音孤零零一顆在最下面） */
+  @media (min-width:720px) and (max-width:1154px) {
+    .inputs label { flex-basis:100%; justify-content:center; }
+  }
+
+  /* ── 手機直式（寬度不到 720）：分成兩頁（巴特 2026-12-06 定）──────────────────────
+     第 1 頁範例列表（標題、尺寸、範例卡片）→ 點一個範例進到第 2 頁編輯頁（‹ 範例／作品名稱／存檔 → 燈板預覽 → 動作列 → 程式／歐巴助教）。
+     左欄（.left）拆開，裡面每一塊照 order 排；哪一頁由 body 的 mpage-list／mpage-edit 決定（工具頁的程式切換） */
+  @media (max-width:719px) {
+    body { display:flex; flex-direction:column; gap:10px; height:auto; min-height:100vh; padding:10px; }
+    .left { display:contents; }
+    button { padding:9px 14px; font-size:14px; }
+    .mini, .inputs .mini { padding:6px 10px; font-size:13px; }
+    .bar { gap:9px; }
+    body.mpage-list .left > :not(.top):not(.listhead):not(.gallery), body.mpage-list .right { display:none !important; }
+    body.mpage-edit .top, body.mpage-edit .listhead, body.mpage-edit .gallery { display:none !important; }
+    .top { order:1; flex-wrap:wrap; gap:4px 12px; }
+    .ver { white-space:normal; }
+    .listhead { order:2; display:flex; align-items:center; gap:10px; font-size:13px; color:var(--ink2); }
+    .gallery { order:3; border-top:0; padding-top:0; }
+    .mtop { order:1; display:flex; align-items:center; gap:8px; min-width:0; }
+    .mtop .workbar { flex:1; justify-content:flex-end; padding:0; }
+    #workname { max-width:none; flex:0 1 auto; }
+    #addpanel { order:2; }
+    .right { order:3; }
+    #actions { order:4; }
+    .msgs { order:5; }
+    #warn { order:6; }
+    #logwrap { order:7; }
+    .tabhead { order:8; min-height:0; margin-bottom:-10px; }
+    #codepanel, .obapanel { order:9; }
+    #code { flex:none; height:55vh; font-size:13px; padding:10px; }
+    .obapanel { flex:none; height:62vh; }
+    #obamsg { font-size:16px; }
+    #addpanel input { width:100%; }
+    #log { max-height:140px; }
+    /* 預覽區：燈板在左、旋鈕按鈕麥克風在右（模擬圖 v4）；燈條、除錯模式的文字視窗佔整排 */
+    .right { display:grid; grid-template-columns:minmax(0, 46%) minmax(0, 1fr); align-items:start; gap:10px;
+             padding:10px; border-radius:6px; box-shadow:0 0 0 1px #b1afa6; }
+    .right canvas#m { grid-column:1; grid-row:1 / span 2; width:100%; height:auto; }
+    .right .inputs { grid-column:2; grid-row:1; flex-direction:column; align-items:stretch; gap:8px; }
+    .right .inputs label { flex-wrap:wrap; }
+    .right .inputs input[type=range] { width:100%; }
+    .right .inputs .btns { grid-template-columns:1fr 1fr; }
+    .right .inputs #buzzhud { min-width:0; }
+    .right .audiorow { grid-column:2; grid-row:2; width:auto; padding:0; border-top:0; justify-content:flex-start; flex-wrap:wrap; gap:8px; }
+    #tilt { display:inline-block; }
+    #tilt[hidden] { display:none; }
+    .right .stripbox, .right .serial, .right .meter, .right .hud { grid-column:1 / -1; width:100%; }
+    .right #stripcv { width:100%; height:auto; }
+    .right.dbg canvas#m { width:100%; height:auto; }
+    .right.dbg #serialout { height:40vh; }
+    /* 範例列表：一頁往下捲，每組三張一排 */
+    .cards { flex-direction:column; overflow:visible; gap:12px; }
+    .group + .group { border-left:0; padding-left:0; border-top:1px solid var(--key-line); padding-top:10px; }
+    .gcards { grid-auto-flow:row; grid-template-rows:none; grid-template-columns:repeat(3, minmax(0, 1fr)); }
+    .cardw, .card { width:100%; }
+    .blankw { width:calc((100% - 20px) / 3); }
+    .bspace { display:none; }
+    .card { align-items:center; }
+    .card .cname { align-self:stretch; text-align:center; }
+    /* 窄畫面不放：匯出 Arduino 資料夾、匯入 zip（PRD「直式版面」） */
+    #exexport, #eximport { display:none; }
+  }
 </style>
 </head>
-<body>
+<body class="mpage-list">
 <div class="left">
   <div class="top">
-    <h1>Babit 工具（貼上 → 預覽 → 燒錄／燈板）</h1>
+    <h1><svg class="wm" viewBox="65 172 4986 616" aria-hidden="true" focusable="false"><path d="M73 780 123 192H319H436H632H767H955L922 560H734H600H404H288L274 720H925L920 780H269H90ZM627 252 605 500H739L762 252ZM314 252 293 500H409L431 252ZM1530 780 1585 180H1777L1764 324L1995 300L1990 368L1758 392L1728 720H1955L1950 780H1722H1659ZM1055 780 1060 712 1107 710 1153 180H1345L1333 320H1515L1510 380H1328L1300 701L1487 692L1482 760ZM2208 780 2226 574 2098 585 2104 517 2232 506 2247 329H2120L2131 200H2227L2221 269H2252L2260 180H2436L2428 269H2509L2504 329H2423L2409 492L2491 485L2485 553L2403 560L2384 780ZM2511 416 2516 356H2669L2675 280H2526L2531 220H2681L2684 180H2860L2857 220H3015L3010 280H2851L2845 356H3016L3011 416H2967L2960 492H3004L2999 552H2955L2934 780H2758L2779 552H2499L2504 492H2784L2791 416ZM2522 744 2516 600H2660L2666 744ZM3123 780 3129 720H3454L3495 256H3167L3173 196H4034L4030 256H3703L3662 720H3990L3986 780H3657H3449ZM4198 564 4233 180H4328H4425H4837H4941H5029L4994 564H4907H4802H4390H4294ZM4139 668 4144 608H5043L5038 668H4913L4974 780H4782L4721 668H4454L4366 780H4174L4262 668ZM4416 284H4828L4832 240H4420ZM4406 388H4818L4822 344H4410ZM4395 504H4807L4813 448H4401Z"/></svg><span class="sr">巴比特工具</span></h1>
     <span id="ver" class="ver" hidden title="這個工具頁是哪個部署目標、哪一版"></span>
-    <button id="aiguide" class="mini" type="button" title="把寫程式的規則與範例複製起來，貼給你的 AI">📋 複製給 AI 的說明</button>
   </div>
-  <textarea id="code" spellcheck="false"></textarea>
-  <div class="bar">
-    <button id="run">▶ 執行</button>
-    <span class="seg" role="group" aria-label="燈板尺寸">
-      <button id="sz8" class="mini" type="button" title="8×8 燈板的範例">8×8</button>
-      <button id="sz16" class="mini" type="button" title="16×16 燈板的範例">16×16</button>
-    </span>
-    <button id="flash">⚡ 燒錄到板子</button>
-    <button id="mic" class="mini">🎤 開啟麥克風</button>
-    <button id="tone" class="mini">🔊 測試音</button>
-    <button id="debug" class="mini" type="button" title="載入「零件檢查」程式：燒進板子後把每個零件試一次，燈板上過關的那一塊會變綠；右邊改成顯示板子印出來的文字">🔧 除錯模式</button>
+  <!-- 手機版：列表頁的尺寸（開頁時從動作列搬過來）、編輯頁最上面一排（作品名稱與存檔從分頁列搬過來） -->
+  <div class="listhead" id="listhead"><span>燈板</span></div>
+  <div class="mtop" id="mtop"><button id="back" class="mini" type="button" title="回到範例列表">‹ 範例</button></div>
+  <div class="tabhead" id="tabhead">
+    <div class="tabs" id="tabs" role="tablist" aria-label="程式或歐巴助教" hidden>
+      <button id="tabcode" class="tab on" type="button" role="tab" aria-selected="true">程式</button>
+      <button id="taboba" class="tab" type="button" role="tab" aria-selected="false">🤖 歐巴助教</button>
+    </div>
+    <div class="workbar" id="workbar">
+      <button id="aiguide" class="mini" type="button" title="把寫程式的規則與範例複製起來，貼給你的 AI">📋 複製給 AI 的說明</button>
+      <span id="workname" title="目前的作品"></span><span id="dirty" hidden>（改過）</span>
+      <button id="save" class="mini" type="button" title="存起來（Ctrl+S）">💾 存成我的範例</button>
+      <button id="saveas" class="mini" type="button" hidden title="用另一個名字存一份新的範例（這一份不動）">另存</button>
+      <button id="exexport" class="mini" type="button" title="把編輯區的程式打包成 Arduino IDE 可以直接開的資料夾（zip，含函式庫），不用 Babit 工具也能上傳">⬇ 匯出 Arduino 資料夾</button>
+    </div>
   </div>
   <div id="addpanel" hidden>
     <div class="row">
@@ -227,11 +507,61 @@
     <div class="err" id="exerr" hidden></div>
     <div class="note" id="exnote"></div>
   </div>
-  <div class="bar">
+  <div id="codepanel">
+    <textarea id="code" spellcheck="false" aria-label="程式"></textarea>
+    <div class="codefoot" id="codefoot"></div>
+  </div>
+  <div class="obapanel" id="oba" hidden>
+    <div class="obahead"><span id="obawork"></span><button id="obareset" class="mini" type="button" title="清掉這段對話，從頭跟歐巴說（程式不會變）">↻ 重新開始對話</button></div>
+    <div class="onote obaoff" id="obaoff" hidden></div>
+    <div class="obalog" id="obalog" aria-live="polite"></div>
+    <div class="obain">
+      <textarea id="obamsg" rows="2" spellcheck="false" placeholder="跟歐巴說你想做什麼，例如：按鈕 1 按下去的時候放一發煙火"></textarea>
+      <button id="obasend" type="button">送出</button>
+    </div>
+  </div>
+  <div class="bar" id="actions">
+    <button id="run">▶ 執行</button>
+    <span class="seg" id="sizeseg" role="group" aria-label="燈板尺寸">
+      <button id="sz8" class="mini" type="button" title="8×8 燈板的範例">8×8</button>
+      <button id="sz16" class="mini" type="button" title="16×16 燈板的範例">16×16</button>
+    </span>
+    <button id="flash" type="button" title="用 USB 線把程式上傳到燈板（要用電腦上的 Chrome 或 Edge）">🔌 USB 上傳</button>
+    <span id="otabox" hidden><button id="ota" type="button" hidden title="不用接線：程式送到雲端，燈板自己來拿">📡 無線上傳</button><button id="pair" class="mini" type="button" hidden title="燈板更新模式時上面顯示的 4 位數字；點一下可以改"></button><span id="pairbox" hidden>
+      <input id="pairin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="4 位數" aria-label="燈板上的 4 位數">
+      <button id="pairok" class="mini" type="button">確定</button>
+      <button id="paircancel" class="mini" type="button">取消</button>
+    </span><span id="codebox" hidden>
+      <input id="codein" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="代碼" aria-label="無線上傳的代碼">
+      <button id="codeok" class="mini" type="button">確定</button>
+      <button id="codecancel" class="mini" type="button">取消</button>
+    </span><button id="wifi" class="mini" type="button" hidden title="把 Wi-Fi 名稱與密碼用 USB 線寫進燈板（燈板要在更新模式）：無線上傳時燈板用它連網">📶 Wi-Fi 設定</button></span>
+  </div>
+  <!-- Wi-Fi 設定（巴特 2026-12-08）：浮在上面的框（<dialog>，不佔版面，打開時其他元件不動）。每一組的輸入框由 wifiRow 產生 -->
+  <dialog id="wifidlg" aria-labelledby="wifititle">
+    <div class="wfhead"><b id="wifititle">📶 Wi-Fi 設定</b><button id="wificlose" class="mini" type="button">關閉</button></div>
+    <div class="wfbody">
+      <p class="wfnote">燈板要先進更新模式：按住按鈕 1，把 USB 線拔掉再插上，燈板出現 4 位數。<br>
+        最多 10 組，存在燈板裡跟作品不同的地方：換程式、上傳範例都不會不見。家裡的 Wi-Fi 也可以寫進去。</p>
+      <div id="wifirows"></div>
+      <div class="wfbar"><button id="wifiadd" class="mini" type="button">＋ 加一組</button><span class="wfgap"></span><button id="wifiwrite" type="button">寫進燈板</button></div>
+      <div id="wifimsg" role="status" aria-live="polite"></div>
+      <div id="wifinow" hidden><span>燈板裡現在有：<b id="wifinames"></b></span><button id="wificlear" class="mini" type="button">全部清掉</button></div>
+      <div id="pcnow" hidden><span>這塊燈板的配對碼：<b id="pcnum"></b><span id="pcmark"></span></span><span class="pcbtns"><button id="pcedit" class="mini" type="button">改號碼</button><button id="pcauto" class="mini" type="button" hidden>恢復原本的號碼</button></span></div>
+      <div id="pcwarn" role="alert" hidden></div>
+      <div id="pcset" hidden><span>新的號碼</span><input id="pcnew" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="新的配對碼（4 位數字）"><button id="pcsave" class="mini" type="button">改成這個號碼</button><button id="pccancel" class="mini" type="button">取消</button></div>
+      <div id="pcbatch" hidden><span id="pcseen"></span><button id="pcforget" class="mini" type="button" title="換下一批燈板時按：之前看過的燈板不再拿來比">清除這一批的紀錄</button></div>
+      <div class="wfread"><button id="wifiread" class="mini" type="button" title="接上燈板，看它存了哪幾組 Wi-Fi（只看名稱）和配對碼">看燈板裡存了哪些</button></div>
+    </div>
+  </dialog>
+  <div class="msgs">
+    <span id="pillbox"><span id="pill" role="status" aria-live="polite" hidden><span class="pi"></span><span class="pt"></span><span class="pbar"><i></i></span></span><span id="fwstat"></span><span id="otastat" hidden></span></span>
+    <span id="pairnote" hidden><span class="perr" id="pairerr" hidden></span>輸入燈板上顯示的 4 位數。沒有顯示數字？按住按鈕 1，把 USB 線拔掉再插上</span>
+    <span id="codenote" hidden><span class="perr" id="codeerr" hidden></span>輸入無線上傳的代碼（請跟老師要）</span>
     <span id="status">Ctrl+Enter 執行</span>
-    <span id="fwstat"></span>
     <span id="artnet" class="pill" hidden></span>
     <label id="artbriw" class="pill" hidden>亮度 <input id="artbri" type="range" min="1" max="100" step="1" style="width:90px;vertical-align:middle"> <span id="artbriv"></span></label>
+    <span class="gbtns"><button id="eximport" class="mini" type="button" title="把從 Babit 工具匯出的 zip 放回來，變成「我的範例」">⬆<span class="lbl"> 匯入 zip</span></button><button id="debug" class="mini" type="button" title="載入「零件檢查」程式：上傳到板子後把每個零件試一次，燈板上過關的那一塊會變綠；右邊改成顯示板子印出來的文字">🔧<span class="lbl"> 除錯模式</span></button><input id="eximportfile" type="file" accept=".zip,application/zip" hidden></span>
   </div>
   <div id="warn" hidden></div>
   <div id="logwrap" hidden>
@@ -239,20 +569,11 @@
     <button id="copylog" class="mini" type="button">📋 複製錯誤訊息（貼給 AI）</button>
   </div>
   <div class="gallery" id="gallery" hidden>
-    <div class="gtitle"><span>範例（點一下載入並執行）</span><span class="gbtns"><button id="exupdate" class="mini" type="button" hidden title="把編輯區的程式存回這個範例（Ctrl+S）">💾 存回</button><button id="exdelete" class="mini" type="button" hidden title="刪除這個範例（程式會留在編輯區）">🗑 刪除</button><button id="eximport" class="mini" type="button" title="把從 Babit 工具匯出的 zip 放回來，變成「我的範例」">⬆ 匯入 zip</button><button id="exexport" class="mini" type="button" title="把編輯區的程式打包成 Arduino IDE 可以直接開的資料夾（zip，含函式庫），不用 Babit 工具也能上傳">⬇ 匯出 Arduino 資料夾</button><button id="addex" class="mini" type="button">＋ 新增範例</button><input id="eximportfile" type="file" accept=".zip,application/zip" hidden></span></div>
     <div class="cards" id="cards"></div>
   </div>
 </div>
 <div class="right">
   <canvas id="m" width="480" height="480"></canvas>
-  <div class="stripbox" id="stripbox">
-    <div class="striprow">
-      <button id="striptoggle" class="mini" type="button" aria-expanded="false" title="燈條：程式開頭寫 #define STRIP 60，另一個接口就可以接一條 60 顆的燈條，用 strip.dot(第幾顆, 顏色)、strip.fill(顏色) 畫。點一下展開或收起燈條的預覽">▸ 燈條預覽</button>
-      <button id="wandbtn" class="mini" type="button" hidden title="魔杖：程式開頭寫了 #define WAND，板子會用無線等魔杖揮。預覽沒有無線，按這顆代替揮一下魔杖（程式用 wand.waved() 讀）">🪄 揮魔杖</button>
-    </div>
-    <canvas id="stripcv" width="480" height="24" hidden></canvas>
-    <div id="stripnote" hidden></div>
-  </div>
   <div class="serial" id="serialwrap" hidden>
     <div class="srow">
       <span id="serialstat"></span>
@@ -272,6 +593,11 @@
     </span>
     <button id="buzzhud" class="mini" type="button" title="蜂鳴器：程式用 buzzer.beep()、buzzer.tone() 讓它響，預覽用電腦的喇叭發聲。按一下靜音、再按一下打開（只管預覽，板子上的蜂鳴器不受影響）">🔔 聲音</button>
   </div>
+  <div class="audiorow" id="audiorow">
+    <button id="mic" class="mini" type="button" title="用這台裝置的麥克風當燈板的麥克風">🎤 開啟麥克風</button>
+    <button id="tone" class="mini" type="button" title="放一段由低到高的測試音（只給預覽聽，喇叭不會響）">🔊 測試音</button>
+    <button id="tilt" class="mini" type="button" hidden title="用手機自己的傾斜感測當燈板的傾斜（tilt.x()、tilt.y()）">📱 傾斜</button>
+  </div>
   <div class="hud" id="hud">先按「▶ 執行」</div>
   <div class="meter" id="meter">
     <div class="mrow">
@@ -281,9 +607,18 @@
     </div>
     <div class="bands" id="bands"></div>
   </div>
+  <div class="stripbox" id="stripbox">
+    <div class="striprow">
+      <button id="striptoggle" class="mini" type="button" aria-expanded="false" title="燈條：程式開頭寫 #define STRIP 60，另一個接口就可以接一條 60 顆的燈條，用 strip.dot(第幾顆, 顏色)、strip.fill(顏色) 畫。點一下展開或收起燈條的預覽">▸ 燈條預覽</button>
+      <button id="wandbtn" class="mini" type="button" hidden title="魔杖：程式開頭寫了 #define WAND，板子會用無線等魔杖揮。預覽沒有無線，按這顆代替揮一下魔杖（程式用 wand.waved() 讀）">🪄 揮魔杖</button>
+    </div>
+    <canvas id="stripcv" width="480" height="24" hidden></canvas>
+    <div id="stripnote" hidden></div>
+  </div>
 </div>
 <script type="module">
-import { ESPLoader, Transport } from "/vendor/esptool-bundle.js";
+// 連編譯站的網址一律用相對路徑：雲端版放在 https://bato.tw/babit/online/ 底下（官網的 Worker 轉給上課主機），離線版在 http://localhost:8930/
+import { ESPLoader, Transport } from "./vendor/esptool-bundle.js";
 
 // 範例清單拿不到時的預設程式（彩虹）：格式跟 examples/ 裡的範例一樣
 const defaultCode = (n) => `// 彩虹流動
@@ -311,6 +646,9 @@ const toneBtn = document.getElementById("tone");
 const sz8 = document.getElementById("sz8");
 const sz16 = document.getElementById("sz16");
 const statusEl = document.getElementById("status");
+// 「編譯中…」「✓ 執行中」由狀態標籤顯示，這一行不再重複（巴特 2026-12-08）：字照樣寫進來（自動測試靠它等），只是不顯示（.quiet）
+new MutationObserver(() => statusEl.classList.toggle("quiet", /^(編譯中…$|✓ 執行中（)/.test(statusEl.textContent)))
+  .observe(statusEl, { childList: true, characterData: true, subtree: true });
 const fwstatEl = document.getElementById("fwstat");
 const warnEl = document.getElementById("warn");
 const logWrap = document.getElementById("logwrap");
@@ -323,7 +661,7 @@ const bandsEl = document.getElementById("bands");
 const rateTxt = document.getElementById("ratetxt");
 const ctx = document.getElementById("m").getContext("2d");
 
-const state = { mod:null, ptr:0, n:8, t0:0, target:60, interval:1000/60, last:-Infinity,
+const state = { mod:null, fb:null, n:8, t0:0, target:60, interval:1000/60, last:-Infinity,
                 frames:0, fpsT:0, fps:0, ticks:0, warn:0, panelWarn:"" };
 const fw = { code:null, key:null, pending:null };
 // 聲音：ac 為 AudioContext，src 為目前音源（麥克風或測試音），an 為分析節點
@@ -338,12 +676,62 @@ window.__bp = state; window.__bpFw = fw; window.__bpAu = au;
 // 程式要編成哪一種燈板由程式開頭的 #define PANEL 決定。選擇記在這台電腦的瀏覽器裡。
 // 沒選過（剛裝好第一次開）就是 16×16：學員的燈板幾乎都是 16×16，預設選對才不會把 8×8 的程式燒進去（巴特 2026-12-04）；
 // 選過 8×8 的照樣記住。
+// ── 存在瀏覽器裡的東西：名稱一律 babit. 開頭（localStorage）、IndexedDB 叫 babit.tool ───────────────────
+// 雲端版 2026-12-13 起在 https://bato.tw/babit/online/，跟官網共用同一個網站的儲存空間。官網用的名稱：bato-no-track、bato-hero-params-v14，
+// 說明書（bato.tw/babit/…）用 babit-panel、babit-manual-os；工具不用 babit- 開頭的名稱，免得跟說明書撞
+// 舊名稱改新名稱：新的還沒有、舊的有，就搬過來（學員電腦上的離線版改版之後，記過的設定不會不見）
+function moveKey(from, to) {
+  try {
+    const v = localStorage.getItem(from);
+    if (v !== null && localStorage.getItem(to) === null) localStorage.setItem(to, v);
+    if (v !== null) localStorage.removeItem(from);
+  } catch (_) { /* 瀏覽器不給存取就算了 */ }
+}
 const SIZE_KEY = "babit.size";
 let size = 16;
 try { if (localStorage.getItem(SIZE_KEY) === "8") size = 8; } catch (_) { /* 瀏覽器不給存取就用 16×16 */ }
 
-const setFw = (t) => { fwstatEl.textContent = t; };
-const stored = (k) => { try { return localStorage.getItem(k) || ""; } catch (_) { return ""; } };
+// ── 狀態標籤 ──────────────────────────────────────────────────────────
+// 動作列最右邊的一顆小標籤（PRD「狀態標籤」，2026-12-06 巴特定）：預覽與韌體的編譯、USB 上傳、無線上傳都寫到這一顆，
+// 同一時間只顯示一種。細節（韌體大小、燒錄進行到哪一步、無線上傳各段花幾秒）照舊寫在 #fwstat／#otastat，當成標籤的滑鼠提示。
+// ── 狀態標籤的純函式（開始）：test_status_pill.js 直接抽出這一段來測，這裡面不能用到頁面上的東西
+// k → { k, cls（顏色）, icon, text, pct }；沒有這種狀態回 null（標籤收起來）
+//   busy 灰「編譯中…」、ready 藍「可以上傳」、wait 黃「按住燈板按鈕 1 重新插電」（只有無線）、up 灰＋進度條「上傳中 62%」、
+//   done 綠「上傳完成」（只有這一個是綠色）、fail 紅「編譯失敗」；upfail 也是紅色「上傳失敗」（原因寫在動作列下面那一行）
+function pillView(k, pct) {
+  const S = {
+    busy: ["busy", "⟳", "編譯中…"], ready: ["ready", "⬆", "可以上傳"], wait: ["wait", "☝", "按住燈板按鈕 1 重新插電"],
+    up: ["up", "⇪", "上傳中"], done: ["done", "✓", "上傳完成"], fail: ["fail", "⚠", "編譯失敗"], upfail: ["fail", "✗", "上傳失敗"],
+  };
+  const s = Object.prototype.hasOwnProperty.call(S, k) ? S[k] : null;
+  if (!s) return null;
+  if (k !== "up") return { k, cls: s[0], icon: s[1], text: s[2], pct: null };
+  const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  return { k, cls: s[0], icon: s[1], text: s[2] + " " + p + "%", pct: p };
+}
+// 背景編譯韌體（/compile/firmware）的回應 → 標籤：編好了「可以上傳」、編不過「編譯失敗」；
+// 編譯站忙、要課堂代碼、被新的程式取代（不是程式的錯）就收起來
+function fwPill(j) {
+  if (!j) return "";
+  if (j.ok) return "ready";
+  if (j.busy || j.needCode || j.superseded) return "";
+  return "fail";
+}
+// ── 狀態標籤的純函式（結束）
+const pillEl = document.getElementById("pill");
+let pillKey = "";
+function setPill(k, pct) {
+  const v = pillView(k, pct);
+  pillKey = v ? k : "";
+  pillEl.hidden = !v;
+  if (!v) return;
+  pillEl.dataset.state = v.cls;
+  pillEl.querySelector(".pi").textContent = v.icon;
+  pillEl.querySelector(".pt").textContent = v.text;
+  pillEl.style.setProperty("--pct", (v.pct || 0) + "%");
+}
+const setFw = (t) => { fwstatEl.textContent = t; if (t) pillEl.title = t; };
+const stored =(k) => { try { return localStorage.getItem(k) || ""; } catch (_) { return ""; } };
 const remember = (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* 瀏覽器不給存就算了 */ } };
 
 // ── 部署目標 ─────────────────────────────────────────────────────────
@@ -358,7 +746,7 @@ let ver = { target: "dev", label: "", source: null, dirty: null, date: null };
 let CLOUD = false;
 async function loadVersion() {
   try {
-    const v = await (await fetch("/version")).json();
+    const v = await (await fetch("version")).json();
     if (v && typeof v.target === "string") ver = v;
   } catch (_) { /* 問不到（編譯站沒開）：當成不是雲端版，標題旁邊不顯示 */ }
   CLOUD = ver.target === "cloud";
@@ -378,13 +766,21 @@ if (!/^[a-z0-9]{16}$/.test(clientId)) {
   clientId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
   remember(CLIENT_KEY, clientId);
 }
+// 老師給的連結：#c=課堂代碼（巴特 2026-12-06 起只有這一個代碼，帶著它打開、老師也打開了歐巴助教，就有歐巴助教）。
+// 舊版連結的 &o=歐巴代碼不再用：記過的從瀏覽器清掉
 let classCode = stored(CODE_KEY);
+try { localStorage.removeItem("babit.obaCode"); } catch (_) {}
 {
-  const m = location.hash.match(/^#c=(.+)$/);
-  if (m) {
-    try { classCode = decodeURIComponent(m[1]).trim(); remember(CODE_KEY, classCode); } catch (_) {}
+  const got = {};
+  const h = location.hash.replace(/^#/, "");
+  if (/^[co]=/.test(h)) {
+    for (const part of h.split("&")) {
+      const i = part.indexOf("=");
+      if (i > 0) { try { got[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)).trim(); } catch (_) {} }
+    }
     history.replaceState(null, "", location.pathname + location.search);   // 代碼不留在網址列（截圖、分享網址時不會帶出去）
   }
+  if (got.c) { classCode = got.c; remember(CODE_KEY, classCode); }
 }
 let codeAsk = null;                    // 同時有好幾個請求被擋下時只問一次
 function askClassCode(msg, tried) {
@@ -447,6 +843,7 @@ function renderWarn() {
 }
 // 預覽中止（函式庫偵測到卡住，或執行時出錯）的原因
 const STUCK = {
+  "babit-stuck-0": "預覽停住了：程式一直算不完這一格（例如 loop() 裡有離不開的 while 迴圈）。\n每次 loop() 只畫一格就要結束，有先後順序的動畫用 seconds() 算現在在哪一段。",
   "babit-stuck-1": "預覽停住了：loop() 裡有一直在等時間的迴圈（例如 while (millis() - t0 < 500)）。\n動畫請用 seconds() 算出這一格該畫什麼，不要用迴圈等。",
   "babit-stuck-2": "預覽停住了：loop() 裡一直呼叫 show()（例如寫在 while 或 for 迴圈裡）。\n每次 loop() 只畫一格，最後呼叫一次 show()。",
   "babit-stuck-3": "預覽停住了：loop() 裡有一直在等聲音、傾斜、按鈕或蜂鳴器的迴圈（例如 while (!audio.beat())、while (!button1.clicked())、while (buzzer.playing())）。\n同一格裡聲音、傾斜、按鈕、蜂鳴器都不會變：每一格檢查一次就好，用變數記住現在的狀態。",
@@ -514,7 +911,7 @@ async function useMic() {
     au.kind = "mic";
     micBtn.classList.add("on");
     meter.classList.add("on");
-    if (state.mod) state.mod._bp_audio_set_rate(TARGET_RATE);
+    previewPost({ type: "rate", rate: TARGET_RATE });   // 沙箱裡的預覽改用 16kHz 的取樣
     rateTxt.textContent = Math.round(ac.sampleRate/1000) + "→" + (TARGET_RATE/1000) + "kHz";
   } catch (e) {
     showLog("無法開啟麥克風：" + (e.message || e) + "\n（瀏覽器需要你按下允許）");
@@ -535,12 +932,12 @@ async function useTone() {
   au.kind = "tone"; au.sweep = 0;
   toneBtn.classList.add("on");
   meter.classList.add("on");
-  if (state.mod) state.mod._bp_audio_set_rate(TARGET_RATE);
+  previewPost({ type: "rate", rate: TARGET_RATE });
   rateTxt.textContent = Math.round(ac.sampleRate/1000) + "→" + (TARGET_RATE/1000) + "kHz";
 }
-// 每格畫面把最新的時域取樣搬進 WASM
+// 每格畫面取最新的時域取樣，重新取樣到 16kHz。回一段 Float32Array（隨這一格送進沙箱裡的預覽，由它寫進 WASM），沒有聲音來源回 null
 function pumpAudio() {
-  if (!au.kind || !state.mod) return;
+  if (!au.kind || !state.mod) return null;
   if (au.kind === "tone" && au.osc) {
     au.sweep = (au.sweep + 0.0032) % 1;                       // 約 5 秒掃完
     au.osc.frequency.value = 60 * Math.pow(7500/60, au.sweep); // 對數掃頻（上限對齊最高頻段）
@@ -553,19 +950,17 @@ function pumpAudio() {
     const src = i * ratio, i0 = src | 0, f = src - i0;
     au.rs[i] = au.buf[i0] + (au.buf[i0 + 1] - au.buf[i0]) * f;
   }
-  const cap = state.mod._bp_audio_capacity();
-  const n = Math.min(outN, cap);
-  const p = state.mod._bp_audio_buffer();
-  state.mod.HEAPF32.set(au.rs.subarray(outN - n, outN), p >> 2);
-  state.mod._bp_audio_commit(n);
+  const n = Math.min(outN, state.mod.audioCap);
+  return au.rs.slice(outN - n, outN);
 }
-function drawMeter() {
-  if (!au.kind || !state.mod) return;
-  lvlbar.style.width = (state.mod._bp_audio_level() * 100) + "%";
-  beatDot.className = state.mod._bp_audio_beat() ? "hit" : "";
-  syncBars(state.mod._bp_audio_bands());
+// 儀表：沙箱回傳的這一格的音量、節拍、各頻段（a 是 null＝沒有聲音來源）
+function drawMeter(a) {
+  if (!au.kind || !a) return;
+  lvlbar.style.width = (a.level * 100) + "%";
+  beatDot.className = a.beat ? "hit" : "";
+  syncBars(a.bands.length);
   for (let i = 0; i < barEls.length; i++)
-    barEls[i].style.height = Math.max(2, state.mod._bp_audio_band(i) * 56) + "px";
+    barEls[i].style.height = Math.max(2, a.bands[i] * 56) + "px";
 }
 
 // ── Art-Net 燈板（可選的本地模式）─────────────────────────────
@@ -645,19 +1040,18 @@ function stripRender() {
     if (stripCv.height !== strip.layout.height) stripCv.height = strip.layout.height;
   }
 }
-// 新的預覽模組開始跑：問它有沒有燈條、幾顆、接在哪個接口（GPIO2＝A、GPIO3＝B）
-function stripAttach(mod) {
-  strip.n = mod && mod._bp_strip_count ? mod._bp_strip_count() : 0;      // 舊的預覽模組沒有這個函式：當成沒有燈條
-  strip.ptr = strip.n ? mod._bp_strip_buffer() : 0;
-  strip.port = strip.n ? (mod._bp_strip_pin() === 3 ? "B" : "A") : "";
-  wandBtn.hidden = !(mod && mod._bp_wand_on && mod._bp_wand_on());        // 這份程式有沒有用魔杖
+// 新的預覽模組開始跑：沙箱回報它有沒有燈條、幾顆、接在哪個接口（GPIO2＝A、GPIO3＝B）、有沒有用魔杖（見 previewLoad）
+function stripAttach(info) {
+  strip.n = info ? info.strip : 0;
+  strip.port = strip.n ? (info.stripPin === 3 ? "B" : "A") : "";
+  wandBtn.hidden = !(info && info.wand);                                  // 這份程式有沒有用魔杖
   stripRender();
 }
-// 每一格：展開著而且程式有燈條才畫。亮度跟燈板的預覽同一個算法（strip.brightness() 調低就變暗，預設亮度＝原本的樣子）
-function stripDraw(mod) {
-  if (!strip.open || !strip.n || !strip.layout) return;
-  const L = strip.layout, buf = mod.HEAPU8.subarray(strip.ptr, strip.ptr + strip.n * 3);
-  const gain = Math.min(1, mod._bp_strip_brightness() / mod._bp_brightness_default());
+// 每一格：展開著而且程式有燈條才畫。buf＝沙箱回傳的這一格燈條（每顆 3 個位元組），gain＝跟燈板的預覽同一個算法的亮度
+// （strip.brightness() 調低就變暗，預設亮度＝原本的樣子）
+function stripDraw(buf, gain) {
+  if (!strip.open || !strip.n || !strip.layout || !buf) return;
+  const L = strip.layout;
   stripCtx.clearRect(0, 0, stripCv.width, stripCv.height);
   for (let i = 0; i < strip.n; i++) {
     const p = L.at(i), k = i * 3;
@@ -669,7 +1063,7 @@ function stripDraw(mod) {
 }
 // 魔杖（程式開頭的 #define WAND "…"）：預覽沒有無線，按這顆＝魔杖揮了一下（下一格 wand.waved() 是 true）
 const wandBtn = document.getElementById("wandbtn");
-wandBtn.addEventListener("click", () => { if (state.mod && state.mod._bp_wand_wave) state.mod._bp_wand_wave(); });
+wandBtn.addEventListener("click", () => { if (state.mod && state.mod.wandOn) previewPost({ type: "wave" }); });
 stripBtn.addEventListener("click", () => {
   strip.open = !strip.open;
   try { if (strip.open) localStorage.setItem(STRIP_KEY, "1"); else localStorage.removeItem(STRIP_KEY); } catch (_) { /* 瀏覽器不給存：這次開頁有效就好 */ }
@@ -702,7 +1096,10 @@ window.__bpInput = input;   // 測試用
 //   level＝程式設的音量（buzzer.volume）跟預設音量比的響度：沒設定過是 1＝喇叭照 BUZZ_VOLUME；設大聲最多到 BUZZ_LEVEL_MAX 倍
 //          （板子上最大聲大約是預設的 5 倍，教室裡的喇叭不跟到那麼大）；volume(0) 是 0＝喇叭沒聲音，畫面照樣顯示頻率
 const BUZZ_VOLUME = 0.04, BUZZ_LEVEL_MAX = 3;
-const BUZZ_MUTE_KEY = "babit-buzz-muted";
+// 名稱 2026-12-13 從 babit-buzz-muted 改成這個：雲端版搬到 bato.tw 底下，跟官網共用儲存空間，說明書用的是 babit- 開頭的名稱
+// （babit-panel、babit-manual-os），工具一律用 babit. 開頭。學員電腦上離線版記過的舊名稱搬過來（moveKey）
+const BUZZ_MUTE_KEY = "babit.buzzMuted";
+moveKey("babit-buzz-muted", BUZZ_MUTE_KEY);
 const buzz = { hz: 0, out: 0, level: 1, outGain: 0, ac: null, osc: null, gain: null, gestured: false, muted: false, broken: false };
 try { buzz.muted = localStorage.getItem(BUZZ_MUTE_KEY) === "1"; } catch (_) { /* 瀏覽器不給存：每次開頁都是有聲音 */ }
 const buzzHud = document.getElementById("buzzhud");
@@ -752,30 +1149,166 @@ document.addEventListener("visibilitychange", buzzerApply);
 buzzerHud();
 window.__bpBuzz = buzz;     // 測試用
 
+// ── 預覽在沙箱裡執行（2026-12-13 巴特定）────────────────────────────────────
+// 編譯站編出來的預覽模組（學員的程式）不在這個頁面上執行：放進 sandbox 的 iframe（只給 allow-scripts，沒有 allow-same-origin：
+// 它的網站是不透明的 null，碰不到這個頁面、讀不到 bato.tw 的 localStorage、IndexedDB、cookie），裡面再開一個 Worker 跑模組
+// （程式卡在迴圈裡時只卡住 Worker，頁面照常動，停掉換一個新的就好）。iframe 自己的 CSP 不准連任何網址（connect-src 沒開），
+// Worker 從 blob: 網址建立、跟著 iframe 的 CSP：學員的程式就算騙過編譯站的核對（preview_guard.js），也送不出任何請求。
+// 跟頁面的往來全部走 postMessage，兩邊都核對來源與格式：
+//   頁面 → 沙箱  load（模組的 JavaScript、取樣率）、tick（這一格的時間、旋鈕、四顆按鈕、傾斜、16kHz 的聲音取樣）、
+//               rate（換取樣率）、tilt（傾斜歸零）、wave（揮魔杖）、kill（停掉卡住的 Worker）
+//   沙箱 → 頁面  ready、loaded（燈板格數、fps、燈條、魔杖、聲音緩衝大小）、failed（載入失敗）、frame（這一格的畫面、燈條、
+//               蜂鳴器頻率與音量、提醒、亮度、音量／節拍／頻段）、stopped（卡住或執行時出錯的訊息）、print（Serial 輸出）
+// 麥克風、測試音、喇叭（蜂鳴器）、手機的傾斜感測都還是頁面在用（沙箱沒有這些權限），算好的數字逐格送進去、拿回來
+const PREVIEW_WORKER_SRC = `
+let m = null, N = 0, ptr = 0, sn = 0, sptr = 0, cap = 0;
+const num = (f) => { try { return f ? Number(f()) : 0; } catch (_) { return 0; } };
+onmessage = async (e) => {
+  const d = e.data;
+  if (d.type === "load") {
+    try {
+      const create = new Function(d.js + "\\nreturn createBatoPixel;")();
+      const out = (s) => postMessage({ type: "print", s: String(s) });
+      const mod = await create({ print: out, printErr: out });
+      N = mod._bp_width(); ptr = mod._bp_framebuffer();
+      sn = mod._bp_strip_count ? mod._bp_strip_count() : 0;          // 舊的預覽模組沒有這個函式：當成沒有燈條
+      sptr = sn ? mod._bp_strip_buffer() : 0;
+      cap = mod._bp_audio_capacity();
+      if (d.rate) mod._bp_audio_set_rate(d.rate);
+      m = mod;
+      postMessage({ type: "loaded", id: d.id, n: N, fps: mod._bp_fps(), strip: sn, stripPin: sn ? mod._bp_strip_pin() : 0,
+                    wand: !!(mod._bp_wand_on && mod._bp_wand_on()), cap });
+    } catch (err) { m = null; postMessage({ type: "failed", id: d.id, msg: String((err && err.message) || err) }); }
+    return;
+  }
+  if (!m) return;
+  if (d.type === "rate") { m._bp_audio_set_rate(d.rate); return; }
+  if (d.type === "tilt") { if (m._bp_tilt_set) m._bp_tilt_set(d.x, d.y); return; }
+  if (d.type === "wave") { if (m._bp_wand_wave) m._bp_wand_wave(); return; }
+  if (d.type !== "tick") return;
+  try {
+    if (d.audio) {
+      const n = Math.min(d.audio.length, cap);
+      m.HEAPF32.set(d.audio.subarray(d.audio.length - n), m._bp_audio_buffer() >> 2);
+      m._bp_audio_commit(n);
+    }
+    m._bp_input_set(d.knob, d.b[0], d.b[1], d.b[2], d.b[3]);
+    if (d.tilt && m._bp_tilt_set) m._bp_tilt_set(d.tilt[0], d.tilt[1]);
+    m._bp_tick(d.t);
+  } catch (err) { m = null; postMessage({ type: "stopped", msg: String((err && err.message) || err) }); return; }
+  const def = m._bp_brightness_default();
+  const bands = d.meter ? Array.from({ length: m._bp_audio_bands() }, (_, i) => m._bp_audio_band(i)) : null;
+  postMessage({ type: "frame", fb: m.HEAPU8.slice(ptr, ptr + N * N * 3), strip: sn ? m.HEAPU8.slice(sptr, sptr + sn * 3) : null,
+                gain: Math.min(1, m._bp_brightness() / def), stripGain: sn ? Math.min(1, num(m._bp_strip_brightness) / def) : 1,
+                hz: m._bp_buzzer_hz(), level: m._bp_buzzer_level ? m._bp_buzzer_level() : 1, warn: m._bp_warn(),
+                audio: d.meter ? { level: m._bp_audio_level(), beat: m._bp_audio_beat() ? 1 : 0, bands } : null });
+};`;
+const PREVIEW_FRAME_SRC = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:"><script>
+const url = URL.createObjectURL(new Blob([${JSON.stringify(PREVIEW_WORKER_SRC)}], { type: "text/javascript" }));
+let w = null;
+addEventListener("message", (e) => {
+  if (e.source !== parent || !e.data || typeof e.data.type !== "string") return;
+  const d = e.data;
+  if (d.type === "kill") { if (w) w.terminate(); w = null; return; }
+  if (d.type === "load") {
+    if (w) w.terminate();
+    w = new Worker(url);
+    const me = w;
+    w.onmessage = (m) => { if (w === me) parent.postMessage(m.data, "*"); };
+    w.onerror = (ev) => { if (w === me) parent.postMessage({ type: "stopped", msg: String(ev.message || "預覽出錯") }, "*"); };
+  }
+  if (w) w.postMessage(d);
+});
+parent.postMessage({ type: "ready" }, "*");
+<\/script>`;
+const pv = { box: null, ready: null, id: 0, loading: null, inflight: false, sentAt: 0, t: 0 };
+const PV_STALL_MS = 5000, PV_LOAD_MS = 15000;
+function previewBox() {
+  if (!pv.ready) pv.ready = new Promise((resolve) => {
+    pv.box = document.createElement("iframe");
+    pv.box.setAttribute("sandbox", "allow-scripts");
+    pv.box.setAttribute("aria-hidden", "true");
+    pv.box.name = "babit-preview";          // 測試用：分得出哪一個是預覽的沙箱（縮圖的沙箱沒有名字）
+    pv.box.style.display = "none";
+    pv.box.srcdoc = PREVIEW_FRAME_SRC;
+    pv.onReady = resolve;
+    document.body.appendChild(pv.box);
+  });
+  return pv.ready;
+}
+function previewPost(msg) { if (pv.box && pv.box.contentWindow) pv.box.contentWindow.postMessage(msg, "*"); }
+// 沙箱送來的東西不能信：只收那個 iframe 送的、認得的種類，數字與陣列的大小都要對，字串截短
+const fin = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null;
+const shortText = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
+addEventListener("message", (e) => {
+  if (!pv.box || e.source !== pv.box.contentWindow || !e.data || typeof e.data !== "object") return;
+  const d = e.data;
+  if (d.type === "ready") { if (pv.onReady) { pv.onReady(); pv.onReady = null; } return; }
+  if (d.type === "loaded" || d.type === "failed") { if (pv.loading && d.id === pv.loading.id) pv.loading.done(d); return; }
+  if (d.type === "print") { previewPrint(shortText(d.s, 20000)); return; }
+  if (d.type === "stopped") { pv.inflight = false; if (state.mod) stopPreview(new Error(shortText(d.msg, 500))); return; }
+  if (d.type === "frame") previewFrame(d);
+});
+// 載入一份預覽模組（換掉沙箱裡原本那一份）。回 { ok:true, n, fps, strip, stripPin, wand, cap } 或 { ok:false, msg }
+async function previewLoad(js) {
+  await previewBox();
+  const id = ++pv.id;
+  if (pv.loading) pv.loading.done({ type: "failed", msg: "superseded" });
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { previewPost({ type: "kill" }); finish({ type: "failed", msg: "預覽載入太久（程式一開始就卡住了？）" }); }, PV_LOAD_MS);
+    const finish = (d) => {
+      if (!pv.loading || pv.loading.id !== id) return;
+      clearTimeout(timer);
+      pv.loading = null;
+      pv.inflight = false;
+      if (d.type !== "loaded") { resolve({ ok: false, msg: shortText(d.msg, 500) }); return; }
+      const n = d.n === 8 || d.n === 16 ? d.n : 0, fps = fin(d.fps, 1, 240), strip = Number.isInteger(d.strip) && d.strip >= 0 && d.strip <= 4000 ? d.strip : -1;
+      const cap = Number.isInteger(d.cap) && d.cap >= 0 && d.cap <= 1 << 20 ? d.cap : -1;
+      if (!n || !fps || strip < 0 || cap < 0) { resolve({ ok: false, msg: "預覽回傳的資料格式不對" }); return; }
+      resolve({ ok: true, n, fps, strip, stripPin: d.stripPin === 3 ? 3 : 2, wand: d.wand === true, cap });
+    };
+    pv.loading = { id, done: finish };
+    previewPost({ type: "load", id, js, rate: au.ac ? TARGET_RATE : 0 });
+  });
+}
+// 程式卡在迴圈裡（沙箱一直沒回這一格）：停掉沙箱裡的 Worker，頁面照常動
+function previewStalled() {
+  pv.inflight = false;
+  previewPost({ type: "kill" });
+  stopPreview(new Error("babit-stuck-0"));
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   if (!state.mod) { buzzerSet(0); return; }               // 預覽停了（還沒執行、編譯失敗、程式卡住）：不能還在響
+  if (pv.inflight) { if (now - pv.sentAt > PV_STALL_MS) previewStalled(); return; }   // 上一格還沒算完
+  if (pv.loading) return;                                 // 正在換新的模組
   if (now - state.last < state.interval - 1) return;
   state.last = now;
-  pumpAudio();
+  const audio = pumpAudio();
   const t = (now - state.t0) / 1000;
   const held = input.down.map((d, i) => (d || input.latch[i] ? 1 : 0));
-  state.mod._bp_input_set(knobEl.value / 100, held[0], held[1], held[2], held[3]);
   input.latch.fill(false);
-  try { state.mod._bp_tick(t); } catch (e) { stopPreview(e); return; }
+  pv.inflight = true; pv.sentAt = now; pv.t = t;
+  previewPost({ type: "tick", t, knob: knobEl.value / 100, b: held, tilt: tilt.on ? [tilt.x, tilt.y] : null, audio, meter: !!au.kind });   // 手機的傾斜見「傾斜」
+}
+// 沙箱算好這一格：畫燈板、燈條、儀表，蜂鳴器跟著響
+function previewFrame(d) {
+  pv.inflight = false;
+  if (!state.mod) return;
+  const N = state.n, ok = d.fb instanceof Uint8Array && d.fb.length === N * N * 3 &&
+    (strip.n ? d.strip instanceof Uint8Array && d.strip.length === strip.n * 3 : d.strip === null) &&
+    fin(d.gain, 0, 1) !== null && fin(d.stripGain, 0, 1) !== null && fin(d.hz, 0, 100000) !== null && fin(d.level, -1, 100) !== null && Number.isInteger(d.warn) &&
+    (d.audio === null || (d.audio && fin(d.audio.level, 0, 10) !== null && Array.isArray(d.audio.bands) && d.audio.bands.length <= 64 && d.audio.bands.every((v) => fin(v, 0, 10) !== null)));
+  if (!ok) { previewPost({ type: "kill" }); stopPreview(new Error("預覽回傳的資料格式不對")); return; }
   // 蜂鳴器：程式現在要它響的頻率。這兩種時候預覽不出聲——新的程式編譯失敗（舊的預覽還在跑，一邊看錯誤訊息一邊被吵）、
   // 除錯模式接著板子（看的、聽的都是板子；預覽在背景跑，不能跟板子一起響）
-  const hz = state.mod._bp_buzzer_hz();
-  buzzerSet(state.failed || (dbg.on && dbg.port) ? 0 : hz, state.mod._bp_buzzer_level ? state.mod._bp_buzzer_level() : 1);
+  buzzerSet(state.failed || (dbg.on && dbg.port) ? 0 : d.hz, d.level);
   state.ticks++;
-  if (state.ticks === 10 || state.ticks % 60 === 0) {   // 跑幾格後看有沒有「預覽正常、板子會出問題」的寫法
-    const w = state.mod._bp_warn();
-    if (w !== state.warn) { state.warn = w; renderWarn(); }
-  }
-  const N = state.n, g = gridOf(N);
-  const fb = state.mod.HEAPU8.subarray(state.ptr, state.ptr + N*N*3);
+  if (d.warn !== state.warn && (state.ticks === 10 || state.ticks % 60 === 0)) { state.warn = d.warn; renderWarn(); }   // 跑幾格後看有沒有「預覽正常、板子會出問題」的寫法
+  const g = gridOf(N), fb = d.fb, gain = d.gain;
+  state.fb = fb;                                          // 測試用：這一格的畫面
   // 程式用 brightness() 調低亮度時預覽跟著變暗（預設亮度＝原本的樣子；板子另外乘上電源的亮度上限）
-  const gain = Math.min(1, state.mod._bp_brightness() / state.mod._bp_brightness_default());
   ctx.clearRect(0, 0, 480, 480);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const i = (y*N + x) * 3;
@@ -784,14 +1317,15 @@ function frame(now) {
     ctx.roundRect(g.pad + x*(g.cell+g.gap), g.pad + y*(g.cell+g.gap), g.cell, g.cell, g.r);
     ctx.fill();
   }
-  stripDraw(state.mod);
-  drawMeter();
+  stripDraw(d.strip, d.stripGain);
+  drawMeter(d.audio ? { level: d.audio.level, beat: !!d.audio.beat, bands: d.audio.bands } : null);
   if (N === 8) artnetSend(fb);   // Art-Net 橋目前只收 8×8 畫面（192 bytes）
   state.frames++;
+  const now = performance.now();
   if (now - state.fpsT > 500) {
     state.fps = Math.round(state.frames*1000/(now - state.fpsT));
     state.frames = 0; state.fpsT = now;
-    hud.textContent = `t = ${t.toFixed(1)}s ・ ${state.fps}/${state.target} fps`;
+    hud.textContent = `t = ${pv.t.toFixed(1)}s ・ ${state.fps}/${state.target} fps`;
   }
 }
 requestAnimationFrame(frame);
@@ -802,14 +1336,14 @@ function precompileFirmware(code, bg = true) {
   if (fw.code === code && (fw.key || fw.pending)) return fw.pending || Promise.resolve({ ok:true, key:fw.key });
   fw.code = code; fw.key = null;
   setFw("韌體：背景編譯中…");
-  fw.pending = api("/compile/firmware" + (bg ? "?bg=1" : ""), { method:"POST", headers:{ "Content-Type":"text/plain; charset=utf-8" }, body:code })
+  fw.pending = api("compile/firmware" + (bg ? "?bg=1" : ""), { method:"POST", headers:{ "Content-Type":"text/plain; charset=utf-8" }, body:code })
     .then(r => r.json())
     .then(j => {
       if (fw.code !== code) return j;      // 已經換了程式：舊的結果（含被取代的）不動狀態列，也不清掉新請求的 pending
       fw.pending = null;
       if (j.ok) { fw.key = j.key; setFw(`韌體：就緒（${j.cached ? "快取" : (j.ms/1000).toFixed(1)+"s"}，${Math.round(j.size/1024)}KB）`); }
       else if (j.busy || j.needCode) { fw.code = null; setFw(""); }   // 編譯站忙、還沒輸入課堂代碼：不是程式有錯，下次再編
-      else setFw(j.superseded ? "" : "韌體：編譯失敗（按⚡看詳情）");
+      else setFw(j.superseded ? "" : "韌體：編譯失敗（按「USB 上傳」看詳情）");
       return j;
     })
     .catch(e => { if (fw.code === code) { fw.pending = null; setFw("韌體：連線失敗"); } return { ok:false, log:String(e) }; });
@@ -817,54 +1351,64 @@ function precompileFirmware(code, bg = true) {
 }
 
 // 每按一次執行（或載入範例）編號加一：連點範例時只有最後一次有用——前面的結果晚回來就丟掉，
-// 預覽請求帶 bg=1，編譯站也會把排隊中的舊請求作廢
+// 預覽請求帶 bg=1，編譯站也會把排隊中的舊請求作廢。
+// 回 { ok }；編譯失敗另外帶 log（編譯站的錯誤訊息；歐巴助教拿它自動修一次）
 let runSeq = 0;
+// 執行（預覽＋背景編韌體）改狀態標籤；正在上傳（USB 或無線）時標籤留給上傳的進度
+const uploading = { usb: false, ota: false };
+function runPill(k) { if (!uploading.usb && !uploading.ota) setPill(k); }
 async function run() {
   const seq = ++runSeq, code = codeEl.value;
   runBtn.disabled = true;
   hideLog();
   statusEl.textContent = "編譯中…";
+  runPill("busy");
   const tStart = performance.now();
   try {
-    const r = await api("/compile/preview?bg=1", {
+    const r = await api("compile/preview?bg=1", {
       method: "POST",
       headers: { "Content-Type": "text/plain; charset=utf-8" },
       body: code,
     });
     const j = await r.json();
-    if (seq !== runSeq) return;
+    if (seq !== runSeq) return { ok: false };
     const ms = Math.round(performance.now() - tStart);
-    if (j.superseded) { statusEl.textContent = "預覽被另一個分頁的編譯取代了，再按一次 ▶ 執行"; return; }
-    if (j.needCode) { statusEl.textContent = "要輸入課堂代碼才能執行：再按一次 ▶ 執行"; return; }
-    if (j.busy) { statusEl.textContent = (j.error || "編譯站現在很忙") + "（▶ 執行）"; return; }
+    if (j.superseded) { statusEl.textContent = "預覽被另一個分頁的編譯取代了，再按一次 ▶ 執行"; runPill(""); return { ok: false }; }
+    if (j.needCode) { statusEl.textContent = "要輸入課堂代碼才能執行：再按一次 ▶ 執行"; runPill(""); return { ok: false }; }
+    if (j.busy) { statusEl.textContent = (j.error || "編譯站現在很忙") + "（▶ 執行）"; runPill(""); return { ok: false }; }
     if (!j.ok) {
       warnEl.hidden = true;
       state.failed = true;                     // 舊的預覽照樣跑（畫面留著），但蜂鳴器不再出聲
       showCompileError(j.log || "（沒有錯誤訊息）");
       statusEl.textContent = `✗ 編譯失敗（${ms}ms）— 錯誤訊息在下方`;
-      return;
+      runPill("fail");
+      return { ok: false, log: j.log || "" };
     }
-    const factory = new Function(j.js + ";return createBatoPixel;")();
-    const mod = await factory({ print: previewPrint, printErr: previewPrint });   // 程式的 Serial 輸出（除錯模式顯示在文字視窗）
-    if (seq !== runSeq) return;
-    state.mod = mod;
+    // 在沙箱裡載入（見「預覽在沙箱裡執行」）；程式的 Serial 輸出（除錯模式顯示在文字視窗）由沙箱轉回來
+    const info = await previewLoad(j.js);
+    if (seq !== runSeq) return { ok: false };
+    if (!info.ok) { stopPreview(new Error(info.msg)); runPill(""); return { ok: false }; }
+    // state.mod 是這份模組的摘要（真的模組在沙箱裡）；測試看 state.mod 有沒有、state.fb（這一格的畫面）
+    state.mod = { n: info.n, fps: info.fps, stripCount: info.strip, wandOn: info.wand, audioCap: info.cap };
     state.failed = false;
     state.code = code;                       // 預覽正在跑的是哪一段程式（測試用來確認連點時只跑最後一個）
-    state.ptr = mod._bp_framebuffer();
-    state.n = mod._bp_width();
-    state.target = mod._bp_fps();
+    state.fb = null;
+    state.n = info.n;
+    state.target = info.fps;
     state.interval = 1000 / state.target;
     state.t0 = performance.now();
     state.last = -Infinity;
     state.ticks = 0; state.warn = 0;
     state.panelWarn = panelWarnText(state.n);
     renderWarn();
-    stripAttach(mod);                        // 這份程式有沒有燈條（#define STRIP）
-    if (au.ac) mod._bp_audio_set_rate(TARGET_RATE);   // 重編後要重設取樣率
+    stripAttach(info);                       // 這份程式有沒有燈條（#define STRIP）、魔杖（取樣率在載入時就設好了）
     statusEl.textContent = `✓ 執行中（往返 ${ms}ms）`;
-    precompileFirmware(code);
+    // 預覽跑起來了，接著在背景編韌體：編好了標籤才變「可以上傳」
+    precompileFirmware(code).then((r) => { if (seq === runSeq && fw.code === code) runPill(fwPill(r)); });
+    return { ok: true };
   } catch (e) {
-    if (seq === runSeq) statusEl.textContent = CLOUD ? "連線失敗——網路斷了嗎？等一下再按一次 ▶ 執行" : "連線失敗——編譯站（run_station.ps1）有開嗎？";
+    if (seq === runSeq) { statusEl.textContent = CLOUD ? "連線失敗——網路斷了嗎？等一下再按一次 ▶ 執行" : "連線失敗——編譯站（run_station.ps1）有開嗎？"; runPill(""); }
+    return { ok: false };
   } finally {
     if (seq === runSeq) runBtn.disabled = false;
   }
@@ -873,7 +1417,7 @@ async function run() {
 const MANUAL_HINT =
 `自動進入燒錄模式失敗時的手動步驟：
 1. 按住板上 BOOT 鍵 → 點一下 RESET 鍵 → 放開 BOOT
-2. 再按一次「⚡ 燒錄到板子」，在跳出的視窗選新的序列埠
+2. 再按一次「USB 上傳」，在跳出的視窗選新的序列埠
 3. 燒錄完成後按一下 RESET 讓程式開始跑`;
 
 const BOARD_CHIP = "ESP32-S3";       // 巴比特燈板的晶片（esptool-js 握手後的 chip.CHIP_NAME）：燒錄前核對，見 flash()
@@ -893,33 +1437,51 @@ async function resetBoard(transport) {
   } catch (_) {}
 }
 
+// 一段位元組的 sha256（16 進位）：核對編譯站給的 md5 是不是這些位元組的（見 sameOnBoard）。
+// Web Serial 只在安全的網頁（本機、https）能用，crypto.subtle 也是；不能用就丟錯，sameOnBoard 當成對不上、照寫
+const sha256Hex = async (u8) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", u8)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// 這版 esptool-js 等回應的計時是拿 reader.read() 跟計時器賽跑：逾時之後那個 read() 還掛著，板子下一次回的話會被它吃掉，
+// 下一個指令就跟著逾時。問 MD5 出錯之後，把這個 reader 取消、放掉，下一個指令自己拿新的（Transport.read 會重新 getReader）。
+// 取消時瀏覽器會清掉還沒讀的資料；之後才到的舊回應指令碼對不上，esptool-js 會跳過。動到 Transport 的內部欄位（reader、buffer），
+// 換 esptool-js 版本時要再看一次
+async function dropStaleRead(transport) {
+  const r = transport && transport.reader;
+  if (!r) return;
+  try { await r.cancel(); } catch (_) {}
+  try { r.releaseLock(); } catch (_) {}
+  transport.reader = undefined;
+  transport.buffer = new Uint8Array(0);
+}
+
 async function flash() {
   const p = panelOfCode(codeEl.value);
-  if (p && p !== size && !confirm(`這段程式是 ${p}×${p} 燈板用的（#define PANEL ${p}），現在選的是 ${size}×${size} 燈板，確定要燒錄嗎？`)) return;
+  if (p && p !== size && !confirm(`這段程式是 ${p}×${p} 燈板用的（#define PANEL ${p}），現在選的是 ${size}×${size} 燈板，確定要上傳嗎？`)) return;
   flashBtn.disabled = true; runBtn.disabled = true;
   hideLog();
   let transport = null, flashed = false;
+  uploading.usb = true;
   try {
     if (!("serial" in navigator)) {
       showLog("這個瀏覽器不支援 Web Serial，請改用 Chrome 或 Edge。");
+      setPill("upfail");
       return;
     }
     await serialDisconnect();      // 除錯模式正接著板子：先放開序列埠，燒錄才接得上
     setFw("韌體：準備中…");
+    setPill("busy");
     // 燒錄前一律問編譯站：頁面開著的時候函式庫可能已經更新，頁面記住的韌體會是舊的（2026-10-14 實際踩到）。
     // 函式庫沒變時編譯站直接回快取，不會重編。
     fw.code = null;
     const j = await precompileFirmware(codeEl.value, false);
-    if (!j.ok && (j.busy || j.needCode)) { showLog(j.needCode ? "要輸入課堂代碼才能燒錄：再按一次「⚡ 燒錄到板子」" : (j.error || "編譯站現在很忙") + "（⚡ 燒錄到板子）"); setFw(""); return; }
-    if (!j.ok) { showCompileError(j.log || "韌體編譯失敗"); setFw("韌體：編譯失敗"); return; }
-    const binResp = await fetch("/firmware/" + j.key);
-    if (!binResp.ok) { showLog("韌體下載失敗，請重試"); return; }
+    if (!j.ok && (j.busy || j.needCode)) { showLog(j.needCode ? "要輸入課堂代碼才能上傳：再按一次「USB 上傳」" : (j.error || "編譯站現在很忙") + "（USB 上傳）"); setFw(""); setPill(""); return; }
+    if (!j.ok) { showCompileError(j.log || "韌體編譯失敗"); setFw("韌體：編譯失敗"); setPill("fail"); return; }
+    const binResp = await fetch("firmware/" + j.key);
+    if (!binResp.ok) { showLog("韌體下載失敗，請重試"); setPill("upfail"); return; }
     const buf = new Uint8Array(await binResp.arrayBuffer());
-    let binStr = "";
-    for (let i = 0; i < buf.length; i += 8192)
-      binStr += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
 
     setFw("請在視窗中選擇板子的序列埠…");
+    setPill("up", 0);
     const port = await navigator.serial.requestPort();
     transport = new Transport(port, true);
     const loader = new ESPLoader({
@@ -934,29 +1496,691 @@ async function flash() {
     if (chip !== BOARD_CHIP) {
       await resetBoard(transport);
       setFw("✗ 沒有燒錄：選到的不是巴比特燈板");
+      setPill("upfail");
       showLog(`選到的序列埠不是巴比特燈板：那塊板子的晶片是 ${chip || "認不出來的型號"}，燈板是 ${BOARD_CHIP}。\n沒有燒錄，那塊板子裡原本的程式還在。\n\n` +
-              `請再按一次「⚡ 燒錄到板子」，在跳出的視窗選燈板的序列埠。\n分不出哪一個是燈板時：先把另一塊板子的 USB 線拔掉，視窗裡剩下的那個就是燈板。`);
+              `請再按一次「USB 上傳」，在跳出的視窗選燈板的序列埠。\n分不出哪一個是燈板時：先把另一塊板子的 USB 線拔掉，視窗裡剩下的那個就是燈板。`);
       return;
     }
-    setFw("燒錄中 0%");
-    await loader.writeFlash({
-      fileArray: [{ data: binStr, address: 0x0 }],
-      flashSize: "keep", flashMode: "keep", flashFreq: "keep",
-      eraseAll: false, compress: true,
-      reportProgress: (fi, written, total) => setFw(`燒錄中 ${Math.round(written / total * 100)}%`),
-    });
+    // 編譯站給了 j.parts（兩段式：開機程式、分割表、otadata、更新程式、作品）就照著分段寫、跳過 NVS（存好的 Wi-Fi 在那裡），見 usbParts。
+    // 跟「能不能無線上傳」無關：學員版沒有置物櫃的代碼，USB 上傳照樣兩格一起寫（巴特 2026-12-08）
+    const parts = usbParts(buf, otaTwoStage, j.parts);
+    // 寫之前先問燈板每一段現在是什麼，跟要寫的一樣就不寫（2026-12-09：更新程式幾乎每次都一樣，不用每次重寫 1.2 MB）。
+    // 問不到一律照寫（見 sameOnBoard）；問的時候逾時，換掉 esptool-js 卡住的那個讀取再寫（見 dropStaleRead）
+    let same = parts.map(() => false), note = "";
+    if (parts.some((x) => x.md5)) {
+      setFw("比對燈板上現有的內容…");
+      const chk = await sameOnBoard(parts, (a, n) => loader.flashMd5sum(a, n), sha256Hex);
+      if (chk.error) await dropStaleRead(transport);
+      same = chk.same;
+      note = skipNote(parts, same, chk.error);
+    }
+    const tail = note ? `（${note}）` : "";
+    const todo = parts.filter((_, i) => !same[i]);
+    const toStr = (u8) => { let t = ""; for (let i = 0; i < u8.length; i += 8192) t += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return t; };
+    // 進度照這一次真的要寫的位元組算（跳過的不算）
+    const before = todo.map((_, i) => todo.slice(0, i).reduce((n, x) => n + x.data.length, 0));
+    const all = todo.reduce((n, x) => n + x.data.length, 0);
+    if (todo.length) {
+      setFw("燒錄中 0%" + tail);
+      await loader.writeFlash({
+        fileArray: todo.map((x) => ({ data: toStr(x.data), address: x.address })),
+        flashSize: "keep", flashMode: "keep", flashFreq: "keep",
+        eraseAll: false, compress: true,
+        reportProgress: (fi, written, total) => {
+          const pct = Math.round((before[fi] + (total ? written / total : 1) * todo[fi].data.length) / all * 100);
+          setFw(`燒錄中 ${pct}%${tail}`);
+          setPill("up", pct);
+        },
+      });
+    }
     await resetBoard(transport);
-    setFw("✓ 燒錄完成——板子執行中，可拔線帶走");
+    setFw("✓ 燒錄完成——板子執行中，可拔線帶走" + tail);
+    setPill("done");
     flashed = true;
   } catch (e) {
     setFw("✗ 燒錄失敗");
+    setPill("upfail");
     showLog((e && e.message ? e.message : String(e)) + "\n\n" + MANUAL_HINT);
   } finally {
     if (transport) { try { await transport.disconnect(); } catch (_) {} }
     flashBtn.disabled = false; runBtn.disabled = false;
+    uploading.usb = false;
   }
   if (flashed && dbg.on) serialReconnectAfterFlash();   // 除錯模式：燒完接上板子，看它印出來的數值
 }
+
+// ── 無線上傳（試做）──────────────────────────────────────────────────
+// 編譯站有開（GET /ota/config）才出現「無線上傳」和「燈板 1234」：把程式編好送進雲端的置物櫃，燈板在更新模式下自己來拿。
+// 配對碼＝燈板進更新模式時上面顯示的 4 位數字，第一次按的時候問，記在這個瀏覽器（babit.pair）。約定見 docs/ota-mvp-contract.md
+// 無線版開著時 USB 上傳分兩段寫：燈板的 NVS 存著 Wi-Fi，整塊從 0 寫會把它蓋掉，下次無線上傳就連不上網
+
+// ── 無線上傳的純函式（開始）：test_ota_page.js 直接抽出這一段來測，這裡面不能用到頁面上的東西
+// USB 上傳要寫哪幾段。bin＝裁過的 merged.bin（從 0 開始的整塊映像）。
+// layout＝編譯站（兩段式）在 /compile/firmware 回的 parts：[{address, size, kind, md5, sha256}] 照順序，bin 是這幾段接在一起
+// （開機程式、分割表、otadata、更新程式、學員作品；中間的空白不送）。kind、md5、sha256 照樣帶下去（sameOnBoard 用）。
+// 舊的編譯站沒有 parts，照上面的整塊處理
+function usbParts(bin, ota, layout) {
+  const NVS_START = 0x9000, NVS_END = 0xE000;
+  if (Array.isArray(layout) && layout.length) {
+    const parts = [];
+    let off = 0;
+    for (const s of layout) {
+      if (s.address < NVS_END && s.address + s.size > NVS_START) throw new Error("韌體有一段會蓋到 NVS（燈板存的 Wi-Fi），不寫：請重新整理頁面再試");
+      parts.push({ address: s.address, data: bin.subarray(off, off + s.size), kind: s.kind, md5: s.md5, sha256: s.sha256 });
+      off += s.size;
+    }
+    if (off !== bin.length) throw new Error(`韌體的大小跟分段對不起來（${bin.length}／${off}），下載不完整？請再按一次`);
+    return parts;
+  }
+  if (!ota) return [{ address: 0, data: bin }];
+  const parts = [{ address: 0, data: bin.subarray(0, Math.min(bin.length, NVS_START)) }];
+  if (bin.length > NVS_END) parts.push({ address: NVS_END, data: bin.subarray(NVS_END) });
+  return parts;
+}
+// USB 上傳前先問燈板：哪幾段跟燈板上現有的一樣，一樣的就不寫（2026-12-09，巴特：每次都重寫 1.2 MB 的更新程式，上傳要 10 秒）。
+// parts＝usbParts 的結果；askMd5(address, size) → 燈板上那個範圍的 md5（esptool-js 的 flashMd5sum，stub 的 SPI_FLASH_MD5 指令）；
+// sha256(u8) → 16 進位字串（頁面用 crypto.subtle）。回 { same: [true|false…]（跟 parts 一一對應）, error }：
+//   - 只問帶 md5 的段（編譯站算的；舊的編譯站、沒開兩段式就沒有，全部照寫）
+//   - 問之前先核對：這一段的位元組算出來的 sha256 跟編譯站給的一樣，才表示 md5 是這些位元組的；對不上或算不出來就不問、照寫
+//   - 燈板回 32 位 16 進位、跟 md5 一樣（不分大小寫）才算一樣；回別的（空的、長度不對、不是字串）＝不一樣、照寫
+//   - 問的時候丟錯（逾時、指令失敗）：這一段和後面的都照寫、不再問（逾時不要一段一段疊起來），error 帶原因
+async function sameOnBoard(parts, askMd5, sha256) {
+  const same = parts.map(() => false);
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (!/^[0-9a-f]{32}$/.test(p.md5 || "") || !/^[0-9a-f]{64}$/.test(p.sha256 || "") || !p.data.length) continue;
+    let bound = false;
+    try { bound = (await sha256(p.data)) === p.sha256; } catch (_) {}
+    if (!bound) continue;
+    let got;
+    try { got = await askMd5(p.address, p.data.length); }
+    catch (e) { return { same, error: String((e && e.message) || e || "問不到") }; }
+    same[i] = typeof got === "string" && /^[0-9a-f]{32}$/i.test(got) && got.toLowerCase() === p.md5;
+  }
+  return { same, error: "" };
+}
+// 跳過了哪幾段 → 接在燒錄狀態後面的說明（""＝沒有要說的）。same、error 是 sameOnBoard 回的
+function skipNote(parts, same, error) {
+  const NAME = { boot: "開機程式", ptable: "分割表", otadata: "開機選擇（otadata）", updater: "更新程式", app: "作品" };
+  const skipped = parts.filter((_, i) => same[i]);
+  if (!skipped.length) return error ? "問不到燈板上現有的內容，全部照寫" : "";
+  if (skipped.length === parts.length) return "燈板上已經是這一份，全部跳過";
+  const others = skipped.filter((p) => p.kind !== "updater").map((p) => NAME[p.kind] || "0x" + p.address.toString(16));
+  if (skipped.some((p) => p.kind === "updater")) return "更新程式已經是同一版，跳過" + (others.length ? "；" + others.join("、") + "也一樣" : "");
+  return others.join("、") + "跟燈板上的一樣，跳過";
+}
+// 置物櫃的進度（/ota/status 的回應）→ { text, end: "ok"｜"fail"｜undefined, pill: { k, pct }, warn }。waitedMs＝送出之後過了多久。
+// text 是細節（寫在 #otastat），pill 是狀態標籤：等燈板的時候一律是黃色「按住燈板按鈕 1 重新插電」（要學員去動燈板）。
+// warn（2026-12-09 撞號偵測）：置物櫃說這個號碼有兩塊不同的燈板同時在等（conflict）——放在動作列下面那一行給學員看，流程照舊
+const OTA_CLASH = "⚠ 這個配對碼現在有兩塊燈板在等，請找老師";
+function otaView(st, waitedMs) {
+  const W = { k: "wait" }, F = { k: "upfail" };
+  if (!st) return { text: "無線上傳：等燈板…", pill: W };                    // 這一次沒問到：下一秒再問
+  if (st.ok === false) return { text: "✗ 無線上傳失敗：" + (st.error || "問不到進度"), end: "fail", pill: F };
+  const b = st.board || {}, warn = st.conflict === true ? OTA_CLASH : "";
+  if (b.state === "failed") return { text: "✗ 無線上傳失敗：燈板說「" + (b.err || "不明原因") + "」", end: "fail", pill: F };
+  if (b.state === "done") return { text: "✓ 上傳完成——燈板會自己重開、跑新的作品" + (warn ? "（⚠ 剛剛有兩塊燈板用這個配對碼在等，程式可能被另一塊拿走：你的燈板沒換的話，請找老師）" : ""),
+                                   end: "ok", pill: { k: "done" } };
+  if (b.state === "downloading") return { text: `無線上傳：上傳中 ${b.pct | 0}%`, pill: { k: "up", pct: b.pct | 0 }, warn };
+  if (!st.ready) return { text: "✗ 無線上傳失敗：燈板一直沒來拿，程式過期了。再按一次「無線上傳」", end: "fail", pill: F };
+  const quiet = b.ago == null ? waitedMs > 10000 : b.ago > 10;
+  if (warn) return { text: "無線上傳：等燈板…" + warn, pill: W, warn };
+  return { text: quiet ? "無線上傳：等燈板…按住燈板的按鈕 1 再插電，等最下面一排變綠色" : "無線上傳：等燈板…", pill: W };
+}
+// 這一次各段花了幾秒（接在「上傳完成」後面，試做時量時間用）。marks 都是 Date.now()：press＝按下去、sent＝編譯站回說放進置物櫃了、
+// dl＝第一次看到燈板在下載（沒看到就是 0）、done＝燈板說換好了。後兩段是每秒問一次進度看到的，會差一秒左右
+function otaTimes(m) {
+  const sec = (a, b) => Math.round((b - a) / 1000);
+  return `編譯與放進置物櫃 ${((m.sent - m.press) / 1000).toFixed(1)} 秒、`
+    + (m.dl ? `等燈板 ${sec(m.sent, m.dl)} 秒、燈板下載 ${sec(m.dl, m.done)} 秒` : `等燈板與下載 ${sec(m.sent, m.done)} 秒`);
+}
+// 燈板在「換好了」那一次回報順便帶的量測（err 欄，d1 開頭，試做量時間用；時間的單位是毫秒，BatoPixel.h 的 bp_ota_download 寫的）
+// → 看得懂的一行。不是這種格式（空的、錯誤訊息、舊的函式庫）回 ""
+function otaDiag(err) {
+  if (typeof err !== "string" || !err.startsWith("d1 ")) return "";
+  const v = {};
+  for (const kv of err.slice(3).split(" ")) { const i = kv.indexOf("="); if (i > 0) v[kv.slice(0, i)] = Number(kv.slice(i + 1)); }
+  const has = (k) => Number.isFinite(v[k]), s = (k) => (v[k] / 1000).toFixed(k === "meta" ? 2 : 1) + " 秒";
+  const out = [];
+  if (has("ps")) out.push("省電 " + (v.ps === 0 ? "關" : "開"));
+  if (has("rssi")) out.push("訊號 " + v.rssi + " dBm" + (has("ch") ? "（頻道 " + v.ch + "）" : ""));
+  if (has("heap")) out.push("記憶體最少剩 " + Math.round(v.heap / 1000) + " KB");
+  if (has("meta")) out.push("問一次 " + s("meta"));
+  if (has("conn")) out.push("連線 " + s("conn"));
+  if (has("idle")) out.push("等資料 " + s("idle"));
+  if (has("read")) out.push("收資料 " + s("read") + (has("n") ? "（" + v.n + " 次）" : ""));
+  if (has("flash")) out.push("寫入 " + s("flash"));
+  if (has("rpt")) out.push("回報進度 " + s("rpt"));
+  if (has("end")) out.push("收尾 " + s("end"));
+  if (has("led")) out.push("下載時畫面重畫 " + v.led + " 次");   // 有這一項＝燈板裡是 2026-12-09 之後的更新程式（下載中不自己重畫）
+  return out.join("、");
+}
+// 配對碼（巴特 2026-12-09）：課前老師用「Wi-Fi 設定」接每一塊燈板時，順便讀配對碼、檢查這一批有沒有同號。
+// 燈板回的那一行 BPPAIR CODE <號碼> <AUTO|SET> <晶片雜湊>（BatoPixel.h 的 bp_ota_pair_reply）→ {code, custom, chip}；看不懂回 null
+function pairParse(line) {
+  const m = /^BPPAIR CODE (\d{4}) (AUTO|SET) ([0-9a-f]{8,64})\s*$/.exec(typeof line === "string" ? line : "");
+  return m ? { code: m[1], custom: m[2] === "SET", chip: m[3] } : null;
+}
+const PAIR_BATCH_MAX = 200;              // 這一批最多記幾塊（一班用不到這麼多）
+// 這一批看過的燈板 batch＝[{code, chip}]（存在瀏覽器）＋剛接上的那一塊 board → { batch：記下這一塊之後的（同一塊只留最新的號碼，
+// 最多 PAIR_BATCH_MAX 塊、留最新的）, clash：同號的別塊燈板（沒有就是空陣列） }。同一塊（晶片雜湊一樣）接兩次不算撞號。
+// 瀏覽器裡的紀錄壞掉的那幾筆不算
+function pairCheck(batch, board) {
+  const list = (Array.isArray(batch) ? batch : []).filter((b) => b && typeof b === "object" && /^\d{4}$/.test(b.code) && typeof b.chip === "string" && b.chip);
+  const others = list.filter((b) => b.chip !== board.chip);
+  return { batch: others.concat([{ code: board.code, chip: board.chip }]).slice(-PAIR_BATCH_MAX), clash: others.filter((b) => b.code === board.code) };
+}
+// 改號時預設帶的號碼：這一批還沒用過的（先抽亂數，抽 50 次都用過就從 0000 往上找）。rnd 是 0–1 的亂數（測試換掉）
+function pairFree(batch, rnd = Math.random) {
+  const used = new Set((Array.isArray(batch) ? batch : []).map((b) => b && b.code));
+  const four = (n) => String(n).padStart(4, "0");
+  for (let i = 0; i < 50; i++) {
+    const x = Number(rnd());
+    if (!(x >= 0 && x < 1)) continue;
+    const c = four(Math.floor(x * 10000));
+    if (!used.has(c)) return c;
+  }
+  for (let n = 0; n < 10000; n++) if (!used.has(four(n))) return four(n);
+  return "";
+}
+// ── 無線上傳的純函式（結束）
+
+const otaBtn = document.getElementById("ota"), pairBtn = document.getElementById("pair"), otaStat = document.getElementById("otastat");
+const otaBox = document.getElementById("otabox");
+const PAIR_KEY = "babit.pair";
+// otaOn＝能送進置物櫃（出現「無線上傳」）；otaTwoStage＝燈板裡放更新程式（USB 上傳分段寫、出現「Wi-Fi 設定」）。
+// 2026-12-08 起兩件事分開：學員版有兩段式、沒有置物櫃的代碼
+let otaOn = false, otaTwoStage = false, otaRun = 0;
+// otaNeedCode（2026-12-09）：編譯站沒有代碼、但可以從工具頁輸入（/ota/config 的 askCode；雲端版不行）——「無線上傳」照樣出現，
+// 第一次按先問代碼（askOtaCode）。代碼只存在編譯站那邊的檔案（local/ota_code.txt），頁面不存、不印
+let otaNeedCode = false, otaAsk = false;
+const otaShown = () => otaOn || otaNeedCode;
+// 細節寫在 #otastat（狀態標籤的滑鼠提示）；給學員看的是狀態標籤和動作列下面那一行
+const setOta = (t) => { otaStat.textContent = t; otaStat.hidden = !t; if (t) pillEl.title = t; };
+// 還沒輸入過：寫「填入燈板配對碼」（巴特 2026-12-08：「燈板 ？」看不懂）；輸入過：「燈板 4827」
+const renderPair = () => { const p = stored(PAIR_KEY); pairBtn.textContent = /^\d{4}$/.test(p) ? "燈板 " + p : "填入燈板配對碼"; };
+async function otaInit() {
+  let c = {};
+  try { c = (await (await fetch("ota/config")).json()) || {}; } catch (_) {}
+  otaOn = c.enabled === true;
+  otaTwoStage = c.twoStage === true || otaOn;          // 舊的編譯站只回 enabled：能送就一定是兩段式
+  otaAsk = c.askCode === true;
+  otaNeedCode = !otaOn && otaAsk && otaTwoStage;
+  otaBtn.hidden = pairBtn.hidden = !otaShown();
+  wifiInit();                                          // 「Wi-Fi 設定」跟著兩段式（見下面 Wi-Fi 設定那一段）
+  otaBox.hidden = !otaShown() && wifiBtn.hidden;
+  renderPair();
+  fitBar();                                            // 出現了哪幾顆才知道動作列要排一排還是兩排
+}
+// 問配對碼：輸入框在「無線上傳」右邊、原本那一顆的位置長出來（那一顆先收起來），按「確定」回 4 位數、「取消」回 null。
+// 只問一次、記在這個瀏覽器；之後點「燈板 4827」才會改（巴特 2026-12-06）
+const pairBox = document.getElementById("pairbox"), pairIn = document.getElementById("pairin"), pairErr = document.getElementById("pairerr");
+const pairNote = document.getElementById("pairnote");
+let pairWait = null;
+function askPair() {
+  if (pairWait) return pairWait.promise;           // 已經在問了：等同一個答案
+  const old = stored(PAIR_KEY);
+  pairIn.value = /^\d{4}$/.test(old) ? old : "";
+  pairErr.hidden = true;
+  pairBtn.hidden = true;
+  wifiBtn.hidden = true;           // 輸入框比原本那一顆寬：「Wi-Fi 設定」先收起來，動作列才不會被擠成兩行（其他東西不動）
+  pairBox.hidden = pairNote.hidden = false;
+  pairIn.focus();
+  pairIn.select();
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  pairWait = { promise, resolve };
+  return promise;
+}
+function pairDone(v) {
+  if (!pairWait) return;
+  const w = pairWait;
+  pairWait = null;
+  pairBox.hidden = pairNote.hidden = true;
+  pairBtn.hidden = !otaShown();
+  wifiInit();
+  w.resolve(v);
+}
+function pairSubmit() {
+  const v = pairIn.value.trim().replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));   // 全形數字也收
+  if (!/^\d{4}$/.test(v)) { pairErr.textContent = "要 4 位數字，例如 4827"; pairErr.hidden = false; pairIn.focus(); return; }
+  remember(PAIR_KEY, v);
+  renderPair();
+  pairDone(v);
+}
+document.getElementById("pairok").addEventListener("click", pairSubmit);
+document.getElementById("paircancel").addEventListener("click", () => pairDone(null));
+pairIn.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); pairSubmit(); }
+  else if (e.key === "Escape") pairDone(null);
+});
+// 問無線上傳的代碼（2026-12-09）：跟配對碼一樣在「無線上傳」右邊長出輸入框（配對碼那一顆、Wi-Fi 設定先收起來），
+// 按「確定」送到編譯站 POST /ota/code，編譯站問過置物櫃、對了才存。回 true（對了）或 false（取消）；不對就留著框、說原因
+const codeBox = document.getElementById("codebox"), codeIn = document.getElementById("codein"), codeErr = document.getElementById("codeerr");
+const codeNote = document.getElementById("codenote"), codeOk = document.getElementById("codeok");
+let codeWait = null;
+function askOtaCode() {
+  if (codeWait) return codeWait.promise;
+  codeIn.value = "";
+  codeErr.hidden = true;
+  pairBtn.hidden = true;
+  wifiBtn.hidden = true;
+  codeBox.hidden = codeNote.hidden = false;
+  codeIn.focus();
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  codeWait = { promise, resolve };
+  return promise;
+}
+function codeDone(ok) {
+  if (!codeWait) return;
+  const w = codeWait;
+  codeWait = null;
+  codeIn.value = "";                       // 代碼不留在頁面上
+  codeBox.hidden = codeNote.hidden = true;
+  pairBtn.hidden = !otaShown();
+  wifiInit();
+  w.resolve(ok);
+}
+async function codeSubmit() {
+  if (!codeWait || codeOk.disabled) return;
+  const v = codeIn.value.trim();
+  if (!v) { codeErr.textContent = "請輸入代碼"; codeErr.hidden = false; codeIn.focus(); return; }
+  codeOk.disabled = true;
+  codeErr.hidden = true;
+  let j;
+  try { j = await jsonOf(await api("ota/code", { method: "POST", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: v })); }
+  catch (_) { j = { ok: false, error: "連不上編譯站" }; }
+  finally { codeOk.disabled = false; }
+  if (j && j.ok) { otaNeedCode = false; otaOn = true; codeDone(true); return; }
+  codeErr.textContent = (j && j.error) || "代碼沒有存好，請再試一次";
+  codeErr.hidden = false;
+  codeIn.focus();
+  codeIn.select();
+}
+codeOk.addEventListener("click", codeSubmit);
+document.getElementById("codecancel").addEventListener("click", () => codeDone(false));
+codeIn.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); codeSubmit(); }
+  else if (e.key === "Escape") codeDone(false);
+});
+async function otaSend() {
+  if (otaNeedCode && !(await askOtaCode())) return;
+  let pair = stored(PAIR_KEY);
+  if (!/^\d{4}$/.test(pair)) pair = await askPair();
+  if (!pair) return;
+  const p = panelOfCode(codeEl.value);
+  if (p && p !== size && !confirm(`這段程式是 ${p}×${p} 燈板用的（#define PANEL ${p}），現在選的是 ${size}×${size} 燈板，確定要上傳嗎？`)) return;
+  const my = ++otaRun;                     // 再按一次就換成新的這一次，舊的不再更新狀態
+  uploading.ota = true;
+  try { await otaFollow(my, pair); }
+  finally { if (my === otaRun) uploading.ota = false; }
+}
+// 送出、每秒問一次進度。狀態標籤：編譯中… → 按住燈板按鈕 1 重新插電 → 上傳中 % → 上傳完成；失敗的原因寫在動作列下面那一行
+async function otaFollow(my, pair) {
+  const fail = (why) => { setOta(why); setPill("upfail"); statusEl.textContent = why; };
+  otaBtn.disabled = true;
+  hideLog();
+  setOta("無線上傳：編譯中…");
+  setPill("busy");
+  const tPress = Date.now();
+  let j, tDl = 0;
+  try {
+    j = await jsonOf(await api("ota/send?pair=" + pair, { method: "POST", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: codeEl.value }));
+  } catch (_) { j = { ok: false, error: "連不上編譯站" }; }
+  finally { otaBtn.disabled = false; }
+  if (my !== otaRun) return;
+  if (!j.ok) {
+    if (j.log) { showCompileError(j.log); setOta("✗ 無線上傳：編譯失敗——錯誤訊息在下方"); setPill("fail"); }
+    else if (j.needCode) { setOta("要輸入課堂代碼才能上傳：再按一次「無線上傳」"); setPill(""); statusEl.textContent = otaStat.textContent; }
+    else {
+      if (j.badCode && otaAsk) { otaNeedCode = true; fitBar(); }   // 存的代碼不對了（老師換了）：下一次按先問新的（動作列先排好放得下代碼輸入框的樣子）
+      fail("✗ 無線上傳失敗：" + (j.error || "不明原因"));
+    }
+    return;
+  }
+  // 每秒問一次進度，完成、失敗或 3 分鐘後停
+  const t0 = Date.now();
+  setOta("無線上傳：等燈板…");
+  setPill("wait");
+  const waitLine = `等燈板 ${pair} 來拿：按住燈板的按鈕 1，把 USB 線拔掉再插上`;
+  statusEl.textContent = waitLine;
+  let warned = false;                      // 動作列下面那一行現在是撞號的提示（置物櫃說這個號碼有兩塊燈板在等）
+  while (my === otaRun) {
+    await new Promise((r) => setTimeout(r, 1000));
+    if (my !== otaRun) return;
+    if (Date.now() - t0 > 180000) { fail("✗ 燈板 3 分鐘都沒有拿走程式：按住燈板的按鈕 1 再插電，再按一次「無線上傳」"); return; }
+    let st = null;
+    // 502＝編譯站連不上置物櫃（網路一下下斷掉）：不算失敗，下一秒再問
+    try { const r = await api("ota/status?pair=" + pair); if (r.status !== 502) st = await jsonOf(r); } catch (_) {}
+    if (my !== otaRun) return;
+    if (!tDl && st && st.board && st.board.state === "downloading") tDl = Date.now();
+    const v = otaView(st && Object.keys(st).length ? st : null, Date.now() - t0);
+    if (v.end === "ok") {
+      const diag = otaDiag(st && st.board && st.board.err);
+      setOta(v.text + "（" + otaTimes({ press: tPress, sent: t0, dl: tDl, done: Date.now() }) + "）"
+        + (diag ? "｜燈板回報：" + diag : "｜燈板沒有回報細節：燈板裡還是舊的函式庫，先用 USB 上傳一次再量"));
+      setPill("done");
+      statusEl.textContent = v.text;
+    } else if (v.end === "fail") fail(v.text);
+    else {
+      setOta(v.text);
+      setPill(v.pill.k, v.pill.pct);
+      // 撞號的提示放在動作列下面那一行（學員看得到）；標記拿掉之後回到原本那一句
+      if (v.warn) statusEl.textContent = v.warn;
+      else if (v.pill.k === "up") statusEl.textContent = "";
+      else if (warned) statusEl.textContent = waitLine;
+      warned = !!v.warn;
+    }
+    if (v.end) return;
+  }
+}
+window.__bpOta = { usbParts, otaView, on: () => otaOn, twoStage: () => otaTwoStage };
+
+// ── Wi-Fi 設定（巴特 2026-12-08）─────────────────────────────────────────
+// 「無線上傳」那一組最右邊的「Wi-Fi 設定」：一個浮在上面的框，填幾組 Wi-Fi 名稱與密碼（最多 10 組），用 USB 序列埠寫進燈板。
+// 燈板要在更新模式（更新程式裡才收；學員作品不收）。存在燈板的 NVS，跟作品分開：USB 上傳、無線上傳、換範例都不會蓋掉。
+// 兩段式開著（otaTwoStage）而且瀏覽器有 Web Serial 才出現（手機沒有）；三種版本都一樣，不經過編譯站。
+// 指令（BatoPixel.h 的 bp_ota_wifi_cmd，約定在 docs/ota-mvp-contract.md）：BPWIFI+ <JSON> 加進去（同名的換密碼）、BPWIFI? 只回名稱、
+// BPWIFI- 全部清掉。送法照老師的 dev/ota_wifi.py：115200、每段 64 位元組、中文寫成 \u（一行不超過燈板的上限）、
+// 沒回答每 3 秒重送、最多等 60 秒；序列埠斷掉（學員拔掉 USB 再插上進更新模式）就重新接上同一塊。
+// 密碼只在輸入框裡：不存進 localStorage、不印在 console 或狀態列，寫成功後輸入框清掉
+const wifiBtn = document.getElementById("wifi"), wifiDlg = document.getElementById("wifidlg"), wifiRowsEl = document.getElementById("wifirows");
+const wifiAddBtn = document.getElementById("wifiadd"), wifiWriteBtn = document.getElementById("wifiwrite"), wifiMsg = document.getElementById("wifimsg");
+const wifiNow = document.getElementById("wifinow"), wifiNames = document.getElementById("wifinames");
+const wifiClearBtn = document.getElementById("wificlear"), wifiReadBtn = document.getElementById("wifiread");
+// 配對碼（巴特 2026-12-09，見下面「配對碼」那一段）
+const pcNowEl = document.getElementById("pcnow"), pcNum = document.getElementById("pcnum"), pcMark = document.getElementById("pcmark");
+const pcEditBtn = document.getElementById("pcedit"), pcAutoBtn = document.getElementById("pcauto"), pcWarn = document.getElementById("pcwarn");
+const pcSetEl = document.getElementById("pcset"), pcNew = document.getElementById("pcnew"), pcSaveBtn = document.getElementById("pcsave");
+const pcBatchEl = document.getElementById("pcbatch"), pcSeen = document.getElementById("pcseen"), pcForgetBtn = document.getElementById("pcforget");
+const WIFI_MAX = 10, WIFI_LINE_MAX = 2047, WIFI_CHUNK = 64;          // 燈板：最多 10 組、一行最多 2047 個位元組（BP_OTA_LINE_MAX 減結尾）
+const WIFI_STEPS = "按住按鈕 1，把 USB 線拔掉再插上，燈板出現 4 位數", WIFI_HINT = `（燈板要在更新模式：${WIFI_STEPS}）`;
+const wifiT = { wait: 60000, resend: 3000 };                          // 最多等多久、多久重送一次（測試可以改短：__bpWifi.timing）
+let wifiBusy = false;
+const wifiSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const utf8Len = (s) => new TextEncoder().encode(s).length;
+function wifiInit() { wifiBtn.hidden = !(otaTwoStage && "serial" in navigator); }
+function wifiSay(t, kind) { wifiMsg.textContent = t; wifiMsg.className = kind || ""; }
+// 一組：名稱、密碼（預設遮住，👁 顯示）、拿掉
+function wifiRow() {
+  const r = document.createElement("div");
+  r.className = "wfrow";
+  r.innerHTML = '<input class="wfssid" type="text" autocomplete="off" spellcheck="false" placeholder="Wi-Fi 名稱" aria-label="Wi-Fi 名稱">' +
+    '<span class="wfpw"><input class="wfpass" type="password" autocomplete="new-password" spellcheck="false" placeholder="密碼（沒有密碼就留空）" aria-label="密碼">' +
+    '<button class="wfeye mini" type="button" title="顯示密碼" aria-label="顯示密碼">👁</button></span>' +
+    '<button class="wfdel mini" type="button" title="拿掉這一組" aria-label="拿掉這一組">✕</button>';
+  const pass = r.querySelector(".wfpass"), eye = r.querySelector(".wfeye");
+  eye.addEventListener("click", () => {
+    const show = pass.type === "password";
+    pass.type = show ? "text" : "password";
+    eye.classList.toggle("on", show);
+    eye.title = eye.ariaLabel = show ? "遮住密碼" : "顯示密碼";
+  });
+  r.querySelector(".wfdel").addEventListener("click", () => { r.remove(); wifiRender(); });
+  return r;
+}
+function wifiRender() {
+  const rows = wifiRowsEl.querySelectorAll(".wfrow");
+  wifiAddBtn.disabled = wifiBusy || rows.length >= WIFI_MAX;
+  for (const d of wifiRowsEl.querySelectorAll(".wfdel")) d.hidden = rows.length <= 1;
+  wifiWriteBtn.disabled = wifiClearBtn.disabled = wifiReadBtn.disabled = wifiBusy;
+  pcEditBtn.disabled = pcAutoBtn.disabled = pcSaveBtn.disabled = pcForgetBtn.disabled = wifiBusy;
+}
+function wifiResetRows() { wifiRowsEl.textContent = ""; wifiRowsEl.appendChild(wifiRow()); wifiRender(); }
+// 輸入框 → [{ssid, pass}]；空白的那幾組跳過。不對就丟一句說明（跟燈板、dev/ota_wifi.py 一樣算位元組）
+function wifiCollect() {
+  const rows = [...wifiRowsEl.querySelectorAll(".wfrow")], nets = [];
+  rows.forEach((r, i) => {
+    const ssid = r.querySelector(".wfssid").value, pass = r.querySelector(".wfpass").value;
+    if (!ssid && !pass) return;
+    const which = rows.length > 1 ? `第 ${i + 1} 組` : "";
+    if (!ssid.trim()) throw `${which}要填 Wi-Fi 名稱`;
+    if (utf8Len(ssid) > 32) throw `${which}的 Wi-Fi 名稱太長：最多 32 個位元組（中文一個字算 3 個）`;
+    if (pass && (utf8Len(pass) < 8 || utf8Len(pass) > 63)) throw `${which}的密碼要 8 到 63 個字；沒有密碼的網路留空`;
+    nets.push({ ssid, pass });
+  });
+  if (!nets.length) throw "先填一組 Wi-Fi 名稱";
+  return nets;
+}
+// 要送的那一行：中文與符號以外的字寫成 \u（整行都是 ASCII），結尾換行
+const wifiLine = (cmd, nets) => cmd + " " + JSON.stringify({ networks: nets }).replace(/[\u007f-￿]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")) + "\n";
+
+// ── 序列埠：開、讀一行一行、分段寫、關 ──
+async function wifiOpen(port) {
+  await port.open({ baudRate: 115200 });
+  // DTR、RTS 都放開：ESP32-S3 內建的 USB 序列埠在 RTS 拉起、DTR 放開時會重開晶片（跟 dev/ota_wifi.py 一樣）
+  try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (_) {}
+  const c = { port, lines: [], dead: false, part: "", reader: port.readable.getReader() };
+  const dec = new TextDecoder();
+  c.loop = (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await c.reader.read();
+        if (done) break;
+        c.part += dec.decode(value, { stream: true });
+        let i;
+        while ((i = c.part.indexOf("\n")) >= 0) { c.lines.push(c.part.slice(0, i).replace(/\r$/, "")); c.part = c.part.slice(i + 1); }
+        if (c.part.length > 8192) c.part = "";
+        if (c.lines.length > 200) c.lines.splice(0, c.lines.length - 200);
+      }
+    } catch (_) {}
+    c.dead = true;                     // 讀不到了：拔掉了、燈板重開了
+  })();
+  return c;
+}
+async function wifiClose(c) {
+  if (!c) return;
+  c.dead = true;
+  try { await c.reader.cancel(); } catch (_) {}
+  try { await c.loop; } catch (_) {}
+  try { c.reader.releaseLock(); } catch (_) {}
+  try { await c.port.close(); } catch (_) {}
+}
+async function wifiSend(c, line) {
+  const bytes = new TextEncoder().encode(line), w = c.port.writable.getWriter();
+  try {
+    for (let i = 0; i < bytes.length; i += WIFI_CHUNK) { await w.write(bytes.subarray(i, i + WIFI_CHUNK)); await wifiSleep(10); }
+  } finally { w.releaseLock(); }
+}
+// 送一行、等燈板回 want 其中一種開頭的那一行（回那一行；等不到回 null）。沒回答每 wifiT.resend 重送；
+// 序列埠斷掉就關掉、從允許過的序列埠重新接上（學員拔掉 USB、按住按鈕 1 再插上的時候）
+async function wifiTalk(st, line, want, wait = wifiT.wait) {
+  const deadline = Date.now() + wait;
+  while (Date.now() < deadline) {
+    if (!st.c || st.c.dead) {
+      if (st.c) { await wifiClose(st.c); st.c = null; }
+      for (const p of [st.port].concat(await grantedBoardPorts())) {
+        if (!p) continue;
+        try { st.c = await wifiOpen(p); st.port = p; break; } catch (_) {}
+      }
+      if (!st.c) { await wifiSleep(500); continue; }
+    }
+    const c = st.c;
+    c.lines.length = 0;
+    try { await wifiSend(c, line); } catch (_) { c.dead = true; continue; }
+    const again = Math.min(deadline, Date.now() + wifiT.resend);
+    while (Date.now() < again && !c.dead) {
+      const hit = c.lines.find((l) => want.some((w) => l.startsWith(w)));
+      if (hit) return hit;
+      await wifiSleep(50);
+    }
+  }
+  return null;
+}
+// 一次操作：選序列埠（允許過的燈板直接用，不然跳出選擇視窗）→ fn(st) → 關掉。除錯模式正接著板子的話先放開
+async function wifiSession(fn) {
+  if (wifiBusy) return;
+  wifiBusy = true;
+  wifiRender();
+  const st = { port: null, c: null };
+  try {
+    await serialDisconnect();
+    try { st.port = (await grantedBoardPorts())[0] || await navigator.serial.requestPort(); }
+    catch (e) { wifiSay(e && e.name === "NotFoundError" ? "沒有選序列埠：再按一次，選燈板的那一個" : "打不開序列埠：" + ((e && e.message) || e), "err"); return; }
+    try { st.c = await wifiOpen(st.port); } catch (_) { st.c = null; }   // 開不起來（燈板正在重開）：wifiTalk 會再試
+    await fn(st);
+  } finally {
+    await wifiClose(st.c);
+    wifiBusy = false;
+    wifiRender();
+  }
+}
+const wifiNoAnswer = () => `✗ ${Math.round(wifiT.wait / 1000)} 秒內燈板都沒有回答。燈板要在更新模式：${WIFI_STEPS}；好了再按一次`;
+// 問燈板存了哪幾組（只有名稱），畫在「燈板裡現在有」
+async function wifiList(st) {
+  const r = await wifiTalk(st, "BPWIFI?\n", ["BPWIFI LIST", "BPWIFI ERR"], Math.min(wifiT.wait, 8000));
+  let names = null;
+  try { if (r && r.startsWith("BPWIFI LIST")) names = JSON.parse(r.slice(11)); } catch (_) {}
+  if (!Array.isArray(names)) return false;
+  wifiNames.textContent = names.length ? names.map(String).join("、") : "（一組都沒有）";
+  wifiNow.hidden = false;
+  return true;
+}
+async function wifiWrite() {
+  if (wifiBusy) return;
+  let nets;
+  try { nets = wifiCollect(); } catch (why) { wifiSay(String(why), "err"); return; }
+  const line = wifiLine("BPWIFI+", nets);
+  if (line.length > WIFI_LINE_MAX) { wifiSay(`一次送的太長（${line.length} 個字，燈板一行最多收 ${WIFI_LINE_MAX}）：少放幾組，分兩次寫`, "err"); return; }
+  nets = null;
+  await wifiSession(async (st) => {
+    wifiSay("寫進燈板中…等燈板回答" + WIFI_HINT);
+    const r = await wifiTalk(st, line, ["BPWIFI OK", "BPWIFI ERR"]);
+    if (!r) { wifiSay(wifiNoAnswer(), "err"); return; }
+    if (r.startsWith("BPWIFI ERR")) { wifiSay("✗ 燈板不收：" + r.slice(10).trim(), "err"); return; }
+    wifiResetRows();                   // 寫好了：密碼不留在畫面上
+    wifiSay(`✓ 寫進燈板了：燈板裡現在有 ${parseInt(r.slice(9), 10) || 0} 組 Wi-Fi，會馬上用新的設定連網`, "ok");
+    await wifiList(st);
+    await pcRead(st);                  // 順便看配對碼、這一批有沒有同號
+  });
+}
+async function wifiRead() {
+  await wifiSession(async (st) => {
+    wifiSay("接上燈板中…" + WIFI_HINT);
+    if (!(await wifiList(st))) { wifiSay(wifiNoAnswer(), "err"); return; }
+    wifiSay("");
+    if (!(await pcRead(st))) wifiSay(PC_OLD);
+  });
+}
+async function wifiClearAll() {
+  if (wifiBusy || !confirm("把燈板裡存的 Wi-Fi 全部清掉嗎？\n清掉之後燈板連不上網，無線上傳之前要再寫一組進去。")) return;
+  await wifiSession(async (st) => {
+    wifiSay("清掉中…" + WIFI_HINT);
+    const r = await wifiTalk(st, "BPWIFI-\n", ["BPWIFI OK", "BPWIFI ERR"]);
+    if (!r) { wifiSay(wifiNoAnswer(), "err"); return; }
+    if (r.startsWith("BPWIFI ERR")) { wifiSay("✗ 燈板不收：" + r.slice(10).trim(), "err"); return; }
+    wifiSay("✓ 燈板裡的 Wi-Fi 全部清掉了", "ok");
+    await wifiList(st);
+    await pcRead(st);
+  });
+}
+
+// ── 配對碼（巴特 2026-12-09）─────────────────────────────────────────────
+// 配對碼維持 4 位數、預設照舊用晶片序號算；備案是替單一塊燈板改號碼（燈板存在 NVS，作品上傳、清掉 Wi-Fi 都不會動到）。
+// 「Wi-Fi 設定」每次接上燈板（寫進燈板、看燈板裡存了哪些、全部清掉）都順便問一次（BPPAIR?），顯示「這塊燈板的配對碼：4827」（改過的標明）。
+// 這一批看過的燈板（號碼＋晶片雜湊，不是 MAC）記在瀏覽器（babit.pairBatch）：不同的燈板、同一個號碼就當場提醒，並打開改號的地方
+// （預設帶這一批還沒用過的號碼）；同一塊接兩次不算。沒有撞號也可以改號（BPPAIR <4 位數>）、恢復原本的號碼（BPPAIR-）。
+// 換下一批燈板時按「清除這一批的紀錄」。舊的更新程式不認得 BPPAIR（不回答）：說明用 USB 上傳一次就會換成新的
+const PAIR_BATCH_KEY = "babit.pairBatch";
+const PC_OLD = "這塊燈板的更新程式比較舊，看不到配對碼：用 USB 上傳一次就會換成新的";
+let pcBoard = null;                    // 現在接著的那一塊（燈板回的）：{code, custom, chip}
+function pcBatch() { try { const v = JSON.parse(localStorage.getItem(PAIR_BATCH_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
+function pcKeep(list) { try { if (list.length) localStorage.setItem(PAIR_BATCH_KEY, JSON.stringify(list)); else localStorage.removeItem(PAIR_BATCH_KEY); } catch (_) {} }
+function pcRenderBatch() {
+  const n = pcBatch().length;
+  pcBatchEl.hidden = !n;
+  pcSeen.textContent = `這一批看過 ${n} 塊燈板`;
+}
+// 燈板回的配對碼（pairParse 的結果；null＝問不到）→ 畫面；記進這一批、看有沒有同號
+function pcShow(b) {
+  pcBoard = b;
+  pcSetEl.hidden = true;
+  pcWarn.hidden = true;
+  if (b) {
+    pcNum.textContent = b.code;
+    pcMark.textContent = b.custom ? "（改過的）" : "";
+    pcAutoBtn.hidden = !b.custom;
+    const r = pairCheck(pcBatch(), b);
+    pcKeep(r.batch);
+    if (r.clash.length) {
+      pcWarn.textContent = `⚠ 這一批已經有另一塊燈板是 ${b.code}：兩塊同號，無線上傳會送錯。請改一個號碼`;
+      pcWarn.hidden = false;
+      pcOpenSet();
+    }
+  }
+  pcNowEl.hidden = !b;
+  pcRenderBatch();
+}
+function pcOpenSet() {
+  pcNew.value = pairFree(pcBatch());
+  pcSetEl.hidden = false;
+  pcNew.focus();
+  pcNew.select();
+}
+// 問燈板的配對碼（接在 Wi-Fi 那幾個動作後面，同一個序列埠）。回 true＝問到了
+async function pcRead(st) {
+  const r = await wifiTalk(st, "BPPAIR?\n", ["BPPAIR CODE", "BPPAIR ERR"], Math.min(wifiT.wait, 4000));
+  const b = pairParse(r);
+  pcShow(b);
+  return !!b;
+}
+// 送改號或恢復的指令，燈板回改好之後的號碼
+async function pcSend(line, okText) {
+  await wifiSession(async (st) => {
+    wifiSay("寫進燈板中…" + WIFI_HINT);
+    const r = await wifiTalk(st, line, ["BPPAIR CODE", "BPPAIR ERR"]);
+    if (!r) { wifiSay(wifiNoAnswer(), "err"); return; }
+    if (r.startsWith("BPPAIR ERR")) { wifiSay("✗ 燈板不收：" + r.slice(10).trim(), "err"); return; }
+    const b = pairParse(r);
+    if (!b) { wifiSay(PC_OLD, "err"); return; }
+    pcShow(b);
+    wifiSay(okText(b), "ok");
+  });
+}
+async function pcSave() {
+  if (wifiBusy || !pcBoard) return;
+  const v = pcNew.value.trim().replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));   // 全形數字也收
+  if (!/^\d{4}$/.test(v)) { wifiSay("配對碼要 4 位數字，例如 4827", "err"); pcNew.focus(); return; }
+  if (pcBatch().some((x) => x.code === v && x.chip !== pcBoard.chip)) { wifiSay(`這一批已經有燈板用 ${v}：換一個號碼`, "err"); pcNew.focus(); pcNew.select(); return; }
+  await pcSend(`BPPAIR ${v}\n`, (b) => `✓ 配對碼改成 ${b.code} 了：燈板上的數字跟著換`);
+}
+pcEditBtn.addEventListener("click", () => { if (pcBoard) pcOpenSet(); });
+pcSaveBtn.addEventListener("click", pcSave);
+document.getElementById("pccancel").addEventListener("click", () => { pcSetEl.hidden = true; });
+pcNew.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); pcSave(); }
+  else if (e.key === "Escape") { e.preventDefault(); pcSetEl.hidden = true; }   // 只收起改號的地方，不關掉整個框
+});
+pcAutoBtn.addEventListener("click", () => {
+  if (wifiBusy || !pcBoard) return;
+  pcSend("BPPAIR-\n", (b) => `✓ 恢復原本的號碼 ${b.code} 了`);
+});
+pcForgetBtn.addEventListener("click", () => {
+  if (wifiBusy) return;
+  pcKeep([]);
+  pcWarn.hidden = pcSetEl.hidden = true;
+  pcRenderBatch();
+  wifiSay("✓ 這一批的紀錄清掉了：之後接上的燈板重新算", "ok");
+});
+
+wifiBtn.addEventListener("click", () => {
+  if (!wifiRowsEl.querySelector(".wfrow")) wifiResetRows();
+  pcShow(null);                        // 上一次接的燈板可能已經換了：接上之後再顯示
+  if (!wifiDlg.open) wifiDlg.showModal();
+});
+document.getElementById("wificlose").addEventListener("click", () => wifiDlg.close());
+wifiAddBtn.addEventListener("click", () => {
+  if (wifiRowsEl.querySelectorAll(".wfrow").length >= WIFI_MAX) return;
+  const r = wifiRow();
+  wifiRowsEl.appendChild(r);
+  wifiRender();
+  r.querySelector(".wfssid").focus();
+});
+wifiWriteBtn.addEventListener("click", wifiWrite);
+wifiReadBtn.addEventListener("click", wifiRead);
+wifiClearBtn.addEventListener("click", wifiClearAll);
+window.__bpWifi = { timing: (o) => { wifiT.wait = (o && o.wait) || 60000; wifiT.resend = (o && o.resend) || 3000; } };
 
 // ── 除錯模式：右邊的燈板預覽換成序列埠的文字視窗 ─────────────────────────
 // 按「🔧 除錯模式」載入內建的「零件檢查」程式（firmware/panel_tests/sensors.ino）：燈板分成幾塊，一塊檢查一個零件
@@ -1062,7 +2286,7 @@ function serialStatus() {
   canvasEl.hidden = dbg.on && !!dbg.port;
   canvasEl.parentElement.classList.toggle("dbg", dbg.on);
   serialStat.textContent = dbg.port ? "顯示：板子印出來的文字（要試零件請直接按板子上的按鈕、轉板子上的旋鈕）"
-    : "顯示：預覽程式印出來的文字。按「⚡ 燒錄到板子」燒完會自動接上板子；已經燒好的板子按「連線板子」";
+    : "顯示：預覽程式印出來的文字。按「USB 上傳」傳完會自動接上板子；已經燒好的板子按「連線板子」";
   serialConn.textContent = dbg.port ? "中斷" : "連線板子";
   serialConn.disabled = !!dbg.closing;             // 序列埠還在關：等它關好才能再連
 }
@@ -1133,7 +2357,7 @@ async function serialReconnectAfterFlash() {
 async function loadCheckSketch() {
   let code;
   try {
-    const r = await fetch("/debug-sketch");
+    const r = await fetch("debug-sketch");
     if (!r.ok) throw new Error("HTTP " + r.status);
     code = await r.text();
   } catch (e) { statusEl.textContent = "載入零件檢查程式失敗：" + e.message; return false; }
@@ -1181,18 +2405,32 @@ let currentId = null;       // 目前載入的範例（卡片亮燈）
 
 const isDirty = () => codeEl.value.trim() !== "" && codeEl.value !== loadedCode;
 
-// 目前載入的範例是不是學員自己的（「我的範例」）：是的話才有「🗑 刪除」，程式改過才有「💾 存回」
-const exUpdateBtn = document.getElementById("exupdate"), exDeleteBtn = document.getElementById("exdelete");
+// ── 目前的作品：分頁列右邊的名稱、「改過」、存檔鍵 ──────────────────────────
+// 「作品」＝編輯區現在的程式是從哪裡來的：一個範例（卡片亮著）、空白作品，或都不是（刪掉了、匯入沒載入）。
+// 存檔鍵：官方範例、空白作品叫「存成我的範例」（取一個名字存成新的），自己的範例叫「存回」（覆蓋同一個；沒改過不能按）。
+// 歐巴助教的對話最上面「正在改：〈作品名稱〉」也在這裡更新
+const BLANK_ID = "@blank";                // 空白作品（不在範例清單裡，卡片固定排在第一張）
+const saveBtn = document.getElementById("save"), saveAsBtn = document.getElementById("saveas"), workNameEl = document.getElementById("workname"), dirtyEl = document.getElementById("dirty");
 const currentExample = () => galleryList.find((e) => e.id === currentId) || null;
-function renderExButtons() {
-  const ex = currentExample(), mine = !!(ex && ex.mine);
-  exDeleteBtn.hidden = !mine;
-  exUpdateBtn.hidden = !(mine && isDirty());
-  if (mine) {
-    exUpdateBtn.textContent = `💾 存回「${ex.title}」`;
-    exDeleteBtn.textContent = `🗑 刪除「${ex.title}」`;
-  }
+function workName() {
+  if (currentId === BLANK_ID) return "空白作品";
+  const ex = currentExample();
+  return ex ? ex.title : "沒有存過的程式";
 }
+const saveLabel = () => { const ex = currentExample(); return ex && ex.mine ? "存回" : "存成我的範例"; };
+function renderExButtons() {
+  const ex = currentExample(), mine = !!(ex && ex.mine), dirty = isDirty();
+  workNameEl.textContent = workName();
+  dirtyEl.hidden = !dirty;
+  saveBtn.textContent = "💾 " + saveLabel();
+  saveBtn.disabled = mine && !dirty;
+  saveBtn.title = mine ? `把編輯區的程式存回「${ex.title}」（Ctrl+S）` : "把編輯區的程式存成「我的範例」，取一個名字（Ctrl+S）";
+  saveAsBtn.hidden = !mine;           // 自己的範例：另外一顆「另存」，用別的名字存一份（以前「＋ 新增範例」做得到的事）
+  renderObaWork();
+}
+// 換作品前：目前的作品改過還沒存，先問一次（按「取消」留在這裡，可以先存）
+const confirmSwitch = (to) => !isDirty() || confirm(`「${workName()}」改過還沒存，換成「${to}」會蓋掉這些修改。\n` +
+  `要留著的話按「取消」，再按「${saveLabel()}」存起來。確定要換嗎？`);
 
 // ── 自己的範例存在哪裡（依部署目標）────────────────────────────────────
 // serverStore（開發版、離線版）：編譯站的 examples/<尺寸>/我的範例，就是這台電腦上的資料夾，AI 也可以直接把檔案寫進去。
@@ -1206,37 +2444,39 @@ function renderExButtons() {
 //   saveThumb(ex, canvas, url)            → 縮圖算好了，存起來下次直接用
 const serverStore = {
   async add({ size, name, code, overwrite = false }) {
-    const r = await api("/examples", { method: "POST", headers: { "Content-Type": "application/json" },
+    const r = await api("examples", { method: "POST", headers: { "Content-Type": "application/json" },
                                        body: JSON.stringify({ size, name, code, overwrite }) });
     const j = await jsonOf(r);
     if (r.status === 409) return { ok: false, exists: true };
     return j.ok ? { ok: true, id: j.id } : { ok: false, error: j.error || "HTTP " + r.status };
   },
   async update(ex, code) {
-    const r = await api("/example?id=" + encodeURIComponent(ex.id), { method: "PUT", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: code });
+    const r = await api("example?id=" + encodeURIComponent(ex.id), { method: "PUT", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: code });
     const j = await jsonOf(r);
     return j.ok ? { ok: true } : { ok: false, error: j.error || "HTTP " + r.status };
   },
   async remove(ex) {
-    const r = await api("/example?id=" + encodeURIComponent(ex.id), { method: "DELETE" });
+    const r = await api("example?id=" + encodeURIComponent(ex.id), { method: "DELETE" });
     const j = await jsonOf(r);
     return j.ok ? { ok: true } : { ok: false, error: j.error || "HTTP " + r.status };
   },
   async code(ex) {
-    const r = await fetch("/example?id=" + encodeURIComponent(ex.id));
+    const r = await fetch("example?id=" + encodeURIComponent(ex.id));
     if (!r.ok) throw new Error(r.status);
     return r.text();
   },
   async mine() { return []; },
   saveThumb(ex, canvas) {           // 上傳給編譯站存著；失敗（程式剛好又改了、編譯站關了）不影響這一頁的顯示
     canvas.toBlob((blob) => {
-      if (blob) api("/thumb?id=" + encodeURIComponent(ex.id) + "&k=" + ex.thumbKey, { method: "PUT", headers: { "Content-Type": "image/png" }, body: blob }).catch(() => {});
+      if (blob) api("thumb?id=" + encodeURIComponent(ex.id) + "&k=" + ex.thumbKey, { method: "PUT", headers: { "Content-Type": "image/png" }, body: blob }).catch(() => {});
     }, "image/png");
   },
 };
 
 // IndexedDB 裡一筆＝{ key: "<尺寸>:<名稱>", size, name, code, updated（存的時間）, thumb（縮圖的 data: 網址）, thumbFor（那張縮圖是哪一次存的程式）}
-const IDB_NAME = "babit", IDB_STORE = "examples";
+// 資料庫的名稱 2026-12-13 從 babit 改成 babit.tool（雲端版搬到 bato.tw 底下，babit 這個名字太普通，官網的頁面可能也想用）。
+// 只有雲端版用 IndexedDB；舊網址 online.bato.tw 的 babit 由交接頁讀出來搬進來（handoffOld）
+const IDB_NAME = "babit.tool", IDB_STORE = "examples";
 const NO_IDB = "這個瀏覽器不讓網頁存資料（是不是開了無痕視窗？）。範例存不起來：請用一般的視窗開，或按「⬇ 匯出 Arduino 資料夾」把程式存成檔案";
 let idbOpening = null;
 function idbOpen() {
@@ -1272,7 +2512,7 @@ function descOf(code) {
 }
 // 名稱能不能用、燈板尺寸對不對，還是問編譯站（跟離線版同一套規則，POST /examples/check 只檢查不存），過了才存進瀏覽器
 async function checkExample(size, name, code) {
-  const j = await jsonOf(await api("/examples/check", { method: "POST", headers: { "Content-Type": "application/json" },
+  const j = await jsonOf(await api("examples/check", { method: "POST", headers: { "Content-Type": "application/json" },
                                                          body: JSON.stringify({ size, name, code }) }));
   return j.ok ? { ok: true, name: j.name, code: j.code } : { ok: false, error: j.error || "編譯站沒有回應，請再試一次" };
 }
@@ -1290,7 +2530,7 @@ const browserStore = {
   async update(ex, code) {
     let rec;
     try { rec = await idbDo("readonly", (s) => s.get(localKey(ex))); } catch (_) { return { ok: false, error: NO_IDB }; }
-    if (!rec) return { ok: false, error: "找不到這個範例（是不是在別的分頁刪掉了？）。要留著請按「＋ 新增範例」再存一次" };
+    if (!rec) return { ok: false, error: "找不到這個範例（是不是在別的分頁刪掉了？）。要留著請按「存成我的範例」再存一次" };
     const c = await checkExample(rec.size, rec.name, code);
     if (!c.ok) return c;
     try { await idbDo("readwrite", (s) => s.put(Object.assign(rec, { code: c.code, updated: Date.now() }))); } catch (_) { return { ok: false, error: NO_IDB }; }
@@ -1324,7 +2564,7 @@ let store = serverStore;               // 開頁問到是雲端版就換成 brow
 
 async function loadGallery() {
   let list;
-  try { list = await (await fetch("/examples?size=" + size)).json(); } catch (_) { list = []; }
+  try { list = await (await fetch("examples?size=" + size)).json(); } catch (_) { list = []; }
   if (!Array.isArray(list)) list = [];
   galleryList = list.concat(await store.mine(size));
   renderGallery();
@@ -1334,6 +2574,7 @@ function renderGallery() {
   cardsEl.innerHTML = "";
   galleryEl.hidden = false;
   renderExButtons();
+  cardsEl.appendChild(makeBlankCard());               // 第一張：空白作品（不算一組，沒有分類名）
   if (!galleryList.length) {
     const p = document.createElement("div");
     p.className = "gempty";
@@ -1343,13 +2584,14 @@ function renderGallery() {
   }
   let row = null, cat = null;
   for (const ex of galleryList) {
-    if (!row || ex.category !== cat) {                  // 分類換了：開新的一組
-      cat = ex.category;
+    const grp = ex.mine ? "我的範例" : "內建範例";     // 只分這兩組（資料夾的分類 ex.category 不拿來分）
+    if (!row || grp !== cat) {                          // 換組了：開新的一組
+      cat = grp;
       const g = document.createElement("div");
       g.className = "group";
       const lb = document.createElement("div");
       lb.className = "glabel";
-      lb.textContent = cat || "其他";
+      lb.textContent = cat;
       row = document.createElement("div");
       row.className = "gcards";
       g.append(lb, row);
@@ -1357,6 +2599,52 @@ function renderGallery() {
     }
     row.appendChild(makeCard(ex));
   }
+}
+
+// 空白作品：只有 setup／loop 的骨架，從零開始寫（或叫歐巴助教從零做）。取代以前的「＋ 新增範例」「重新建一個範例」
+const blankCode = (n) => `// 我的作品
+#define PANEL ${n}              // 燈板：8（8×8）或 16（16×16）
+#include "BatoPixel.h"
+
+void setup() {
+  begin();                   // 啟動燈板、麥克風、傾斜感測、旋鈕
+}
+
+void loop() {                // 每 1/60 秒執行一次，每次畫出「現在這一格」
+  clear();                   // 先把畫面清成全黑，再畫這一格
+  show();                    // 送出這一格，並自動等到下一格的時間
+}
+`;
+function makeBlankCard() {
+  const w = document.createElement("div");
+  w.className = "blankw";
+  const sp = document.createElement("div");
+  sp.className = "bspace";                             // 跟分類名同高，卡片才跟旁邊的對齊
+  const b = document.createElement("button");
+  b.className = "card blank" + (currentId === BLANK_ID ? " on" : "");
+  b.type = "button";
+  b.dataset.id = BLANK_ID;
+  b.title = "空白作品：只有 setup() 和 loop()，從零開始寫";
+  const th = document.createElement("div");
+  th.className = "thumb";
+  th.textContent = "＋";
+  const nm = document.createElement("div");
+  nm.className = "cname";
+  nm.textContent = "空白作品";
+  b.append(th, nm);
+  b.addEventListener("click", async () => {
+    if (isMobile() && currentId === BLANK_ID) { mobileGo("edit"); return; }
+    if (await pickBlank()) mobileGo("edit");
+  });
+  w.append(sp, b);
+  return w;
+}
+async function pickBlank() {
+  if (!confirmSwitch("空白作品")) return false;
+  if (dbg.on) await setDebug(false);
+  setCode(blankCode(size), BLANK_ID);
+  run();
+  return true;
 }
 
 function makeCard(ex) {
@@ -1387,15 +2675,33 @@ function makeCard(ex) {
   nm.textContent = ex.title;
   b.title = ex.title + (ex.desc ? "\n" + ex.desc : "");   // 卡片上只放標題：說明（程式檔頭的 @desc）滑鼠移上去才看得到
   b.append(th, nm);
-  b.addEventListener("click", () => pickExample(ex));
-  return b;
+  // 手機：點了就進編輯頁（點的是現在這個作品就直接進去，不重新載入）
+  b.addEventListener("click", async () => {
+    if (isMobile() && ex.id === currentId) { mobileGo("edit"); return; }
+    if (await pickExample(ex)) mobileGo("edit");
+  });
+  const w = document.createElement("div");
+  w.className = "cardw";
+  w.appendChild(b);
+  if (ex.mine) {                    // 自己的範例：右上角一顆刪除（官方範例沒有）
+    b.classList.add("mine");
+    const del = document.createElement("button");
+    del.className = "mini del";
+    del.type = "button";
+    del.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5 8.5 8.5M8.5 1.5 1.5 8.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>';
+    del.title = `刪除「${ex.title}」`;
+    del.setAttribute("aria-label", `刪除「${ex.title}」`);
+    del.addEventListener("click", (e) => { e.stopPropagation(); deleteExample(ex); });
+    w.appendChild(del);
+  }
+  return w;
 }
 
 // ── 自己的範例的縮圖：工具頁自己算 ─────────────────────────────────
 // 編譯站不執行學員的程式：程式可以夾帶 JavaScript（別人給的 zip、網路上抄來的都可能有），在編譯站跑等於讓它在這台電腦上
 // 執行任意指令。所以沒有官方縮圖的範例由這裡算：請編譯站編譯 → 在沙箱裡把預覽跑一遍、取 28 格（取法跟 station/thumb.js 一樣）
 // → 排成一張圖顯示，並上傳給編譯站存著（下次開頁直接用）。
-// 沙箱＝sandbox 的 iframe（不給 allow-same-origin：碰不到這個頁面，它送出的請求編譯站也不收）裡再開一個 Worker
+// 沙箱＝sandbox 的 iframe（不給 allow-same-origin：碰不到這個頁面，它送出的請求編譯站也不收；CSP 不准連任何網址，跟預覽的沙箱一樣）裡再開一個 Worker
 // （程式卡死時整個停掉，不會卡住頁面）。沙箱傳回來的東西只當成像素用，格式不對就丟掉。
 const THUMB_FRAMES = 28, THUMB_LOOP = 2.8, THUMB_FPS = 60, THUMB_TIMEOUT = 5000;
 const THUMB_WORKER_SRC = `
@@ -1415,7 +2721,7 @@ onmessage = async (e) => {
     postMessage({ ok: true, N, shots }, shots.map((s) => s.buffer));
   } catch (err) { postMessage({ ok: false }); }
 };`;
-const THUMB_FRAME_SRC = `<!doctype html><script>
+const THUMB_FRAME_SRC = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:"><script>
 const SRC = ${JSON.stringify(THUMB_WORKER_SRC)};
 addEventListener("message", (e) => {
   if (e.source !== parent) return;
@@ -1482,7 +2788,7 @@ async function makeThumb(ex) {
   let code;
   try { code = await store.code(ex); } catch (_) { return undefined; }
   // 不帶 bg：照順序編，不會被學員按執行的預覽擠掉（thumb=1 只是標明用途，編譯站不看）
-  const r = await (await api("/compile/preview?thumb=1", { method: "POST", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: code })).json();
+  const r = await (await api("compile/preview?thumb=1", { method: "POST", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: code })).json();
   if (!r.ok) return r.log ? null : undefined;          // 有編譯訊息＝程式編不過（確定算不出來）；其他（編譯站忙、還沒輸入課堂代碼）下次再試
   const loop = parseFloat((code.match(/^\s*\/\/\s*@loop\s+([\d.]+)/m) || [])[1]) || THUMB_LOOP;
   await thumbSandbox();
@@ -1520,6 +2826,7 @@ function setCode(code, id) {
   for (const c of cardsEl.querySelectorAll(".card")) c.classList.toggle("on", c.dataset.id === id);
   renderExButtons();
   saveDraftSoon();
+  obaStart();                  // 換了作品：歐巴助教的對話重新開始（對話不跟著範例存）
 }
 
 // ── 草稿（雲端版）：編輯區的程式隨時存一份在這個瀏覽器裡 ─────────────────────
@@ -1539,27 +2846,76 @@ function readDraft() {
     return d && typeof d.code === "string" && d.code.trim() ? d : null;
   } catch (_) { return null; }
 }
+// ── 舊網址的資料搬過來（雲端版 2026-12-13 從 https://online.bato.tw 搬到 https://bato.tw/babit/online/）────────────
+// 瀏覽器的儲存空間照網站分開：舊網址存的「我的範例」（IndexedDB babit）與草稿（babit.draft）新網址讀不到。
+// 新網址第一次打開、自己還沒有任何範例與草稿時，用隱藏的 iframe 載入舊網址的交接頁（編譯站 GET /handoff，/version 的 handoff 告訴我們網址）：
+// 它讀自己的儲存空間、用 postMessage 只傳給這個網站。這裡只收那個 iframe、那個網站送來的，格式不對的一筆一筆丟掉。
+// 搬過一次（或這裡本來就有資料）就記 babit.handoffDone，之後不再載入；舊網址的資料留著不刪。主機沒開、交接頁沒回應：這次跳過，下次再試
+const HANDOFF_KEY = "babit.handoffDone";
+const okThumb = (t) => typeof t === "string" && t.length < 200000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(t);
+async function handoffOld() {
+  let from;
+  try { from = new URL(ver.handoff); } catch (_) { return; }
+  if (from.origin === location.origin || stored(HANDOFF_KEY)) return;
+  let have = 0;
+  try { have = await idbDo("readonly", (s) => s.count()); } catch (_) { return; }       // 這個瀏覽器不讓網頁存資料：沒得搬
+  if (have || readDraft()) { remember(HANDOFF_KEY, "1"); return; }                       // 這裡已經有自己的東西：不拿舊的蓋
+  const got = await new Promise((resolve) => {
+    const box = document.createElement("iframe");
+    box.style.display = "none";
+    const done = (v) => { clearTimeout(timer); removeEventListener("message", onMsg); box.remove(); resolve(v); };
+    const onMsg = (e) => {
+      if (e.source !== box.contentWindow || e.origin !== from.origin || !e.data || e.data.babitHandoff !== 1) return;
+      done(e.data);
+    };
+    const timer = setTimeout(() => done(null), 10000);
+    addEventListener("message", onMsg);
+    box.src = from.href;
+    document.body.appendChild(box);
+  });
+  if (!got) return;
+  let n = 0;
+  for (const r of Array.isArray(got.examples) ? got.examples.slice(0, 500) : []) {
+    if (!r || (r.size !== 8 && r.size !== 16) || typeof r.name !== "string" || !r.name || r.name.length > 80 ||
+        r.key !== r.size + ":" + r.name || typeof r.code !== "string" || r.code.length > 400000) continue;
+    const updated = Number.isFinite(r.updated) ? r.updated : Date.now();
+    const thumb = okThumb(r.thumb) && r.thumbFor === r.updated ? r.thumb : null;
+    try {
+      if (await idbDo("readonly", (s) => s.get(r.key))) continue;                          // 不蓋掉這裡已經有的
+      await idbDo("readwrite", (s) => s.put({ key: r.key, size: r.size, name: r.name, code: r.code, updated, thumb, thumbFor: thumb ? updated : 0 }));
+      n++;
+    } catch (_) {}
+  }
+  if (typeof got.draft === "string" && got.draft.length < 450000 && !stored(DRAFT_KEY)) {
+    try { const d = JSON.parse(got.draft); if (d && typeof d.code === "string" && d.code.trim()) remember(DRAFT_KEY, got.draft); } catch (_) {}
+  }
+  remember(HANDOFF_KEY, "1");
+  if (n) statusEl.textContent = `✓ 舊網址存的 ${n} 個範例搬過來了（在「我的範例」）`;
+}
+
 // 分頁被收起來、關掉之前馬上存（不等那 0.4 秒）
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { clearTimeout(draftTimer); writeDraft(); } });
 addEventListener("pagehide", () => { clearTimeout(draftTimer); writeDraft(); });
 
 // 連點幾個範例時只有最後點的那個有用：前面點的比較晚才拿到程式（網路慢、電腦忙）也不會蓋掉後面點的
 let pickSeq = 0;
+// 回 true＝換成這個範例了（手機版接著進編輯頁）
 async function pickExample(ex, force = false) {
-  if (!force && isDirty() && !confirm("載入「" + ex.title + "」會蓋掉目前的程式碼，確定嗎？")) return;
+  if (!force && !confirmSwitch(ex.title)) return false;
   const seq = ++pickSeq;
   let code;
   try { code = await store.code(ex); }
   catch (e) {
     if (seq === pickSeq) statusEl.textContent = "載入範例失敗：" + e.message;
-    return;
+    return false;
   }
-  if (seq !== pickSeq) return;
+  if (seq !== pickSeq) return false;
   // 除錯模式開著時點了範例卡片：就是要看那個範例了，先離開除錯模式。不然「除錯模式」的燈還亮著、編輯區卻已經是範例，
   // 這時按燒錄燒進去的不是零件檢查（2026-11-24 實機踩到）。force＝程式自己載入的（開頁、切換尺寸），不算
-  if (dbg.on && !force) { await setDebug(false); if (seq !== pickSeq) return; }
+  if (dbg.on && !force) { await setDebug(false); if (seq !== pickSeq) return false; }
   setCode(code, ex.id);
   run();
+  return true;
 }
 
 // 載入目前尺寸的第一個範例；沒有範例（或連不上）就用內建的彩虹
@@ -1593,12 +2949,13 @@ async function switchSize(n) {
   await loadFirstExample();
 }
 
-// ── 新增範例：把編輯區的程式存到 examples/<尺寸>/我的範例/<名稱>.ino，縮圖由編譯站自動產生 ──
-const addBtn = document.getElementById("addex"), addPanel = document.getElementById("addpanel");
+// ── 存成我的範例：把編輯區的程式存到 examples/<尺寸>/我的範例/<名稱>.ino（雲端版存在這個瀏覽器），縮圖自動產生 ──
+// 按分頁列右邊的存檔鍵（官方範例、空白作品時叫「存成我的範例」）展開取名字的那一塊
+const addPanel = document.getElementById("addpanel");
 const exName = document.getElementById("exname"), exErr = document.getElementById("exerr"), exNote = document.getElementById("exnote");
 function toggleAddPanel(open) {
   addPanel.hidden = !open;
-  addBtn.classList.toggle("on", open);
+  saveBtn.classList.toggle("on", open);
   exErr.hidden = true;
   if (open) {
     exNote.textContent = `會把上面編輯區的程式存到「${size}×${size}／我的範例」，名稱就是卡片上的標題，縮圖會自動產生。官方範例不會被改到。` +
@@ -1623,12 +2980,18 @@ async function saveExample(overwrite = false) {
   await loadGallery();
   statusEl.textContent = `✓ 已存成範例「${name}」`;
 }
-addBtn.addEventListener("click", () => toggleAddPanel(addPanel.hidden));
+// 存檔鍵：自己的範例「存回」，其他「存成我的範例」（展開取名字的那一塊）
+saveBtn.addEventListener("click", () => {
+  const ex = currentExample();
+  if (ex && ex.mine) { if (isDirty()) updateExample(); }
+  else toggleAddPanel(addPanel.hidden);
+});
+saveAsBtn.addEventListener("click", () => toggleAddPanel(addPanel.hidden));
 document.getElementById("exsave").addEventListener("click", () => saveExample());
 document.getElementById("excancel").addEventListener("click", () => toggleAddPanel(false));
 exName.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveExample(); } });
 
-// ── 改自己的範例：存回（覆蓋同一個檔）、刪除（先問；程式留在編輯區）。官方範例不能改，要改就另存成自己的 ──
+// ── 改自己的範例：存回（覆蓋同一個檔）、刪除（卡片右上角，先問；刪的是現在這個作品的話程式留在編輯區）。官方範例不能改，要改就另存成自己的 ──
 async function updateExample() {
   const ex = currentExample();
   if (!ex || !ex.mine) return;
@@ -1641,24 +3004,28 @@ async function updateExample() {
   await loadGallery();                       // 卡片縮圖換成新程式的
   statusEl.textContent = `✓ 已存回「${ex.title}」`;
 }
-async function deleteExample() {
-  const ex = currentExample();
+async function deleteExample(ex) {
   if (!ex || !ex.mine) return;
-  if (!confirm(`要刪除「${ex.title}」嗎？刪掉就找不回來（程式會留在編輯區）。`)) return;
+  const current = ex.id === currentId;
+  if (!confirm(`要刪除「${ex.title}」嗎？刪掉就找不回來` + (current ? "（程式會留在編輯區）。" : "。"))) return;
   let s;
   try { s = await store.remove(ex); }
   catch (e) { statusEl.textContent = "刪除失敗：" + e.message; return; }
   if (!s.ok) { statusEl.textContent = "刪除失敗：" + s.error; return; }
-  currentId = null;
-  loadedCode = "";                           // 編輯區的程式不再對應任何範例：換範例時會先問，不會悄悄不見
-  saveDraftSoon();
+  if (current) {
+    currentId = null;
+    loadedCode = "";                         // 編輯區的程式不再對應任何範例：換範例時會先問，不會悄悄不見
+    saveDraftSoon();
+  }
   await loadGallery();
-  statusEl.textContent = `✓ 已刪除「${ex.title}」（程式還在編輯區，要的話按「＋ 新增範例」再存）`;
+  statusEl.textContent = `✓ 已刪除「${ex.title}」` + (current ? "（程式還在編輯區，要的話按「存成我的範例」再存）" : "");
 }
-exUpdateBtn.addEventListener("click", updateExample);
-exDeleteBtn.addEventListener("click", deleteExample);
-codeEl.addEventListener("input", () => { renderExButtons(); saveDraftSoon(); });
-// Ctrl+S（Mac：⌘+S）：自己的範例就存回；其他（官方範例、貼上的程式）打開「＋ 新增範例」
+codeEl.addEventListener("input", () => {
+  renderExButtons();
+  saveDraftSoon();
+  if (pillKey === "ready" || pillKey === "done") runPill("");   // 「可以上傳」說的是改之前的程式：收起來，按執行再編
+});
+// Ctrl+S（Mac：⌘+S）：自己的範例就存回；其他（官方範例、空白作品、貼上的程式）展開「存成我的範例」
 document.addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "s") return;
   e.preventDefault();
@@ -1687,7 +3054,7 @@ async function exportArduino() {
   const title = ex && (ex.mine || !isDirty()) ? ex.title : "";
   let r;
   try {
-    r = await api("/export/arduino?name=" + encodeURIComponent(next.name) + (title ? "&title=" + encodeURIComponent(title) : ""),
+    r = await api("export/arduino?name=" + encodeURIComponent(next.name) + (title ? "&title=" + encodeURIComponent(title) : ""),
       { method: "POST", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: codeEl.value });
   } catch (e) { statusEl.textContent = "匯出失敗：" + e.message; return; }
   if (!r.ok) {
@@ -1718,7 +3085,7 @@ async function importArduino(file) {
   if (file.size > IMPORT_MAX) { statusEl.textContent = "匯入失敗：檔案太大（上限 2 MB），請選從 Babit 工具匯出的 zip"; return; }
   let j;
   try {
-    const r = await api("/import/arduino", { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+    const r = await api("import/arduino", { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
     j = await r.json();
   } catch (e) { statusEl.textContent = "匯入失敗：" + e.message; return; }
   if (!j.ok) { statusEl.textContent = "匯入失敗：" + (j.error || "讀不懂這個檔案"); return; }
@@ -1761,10 +3128,121 @@ importFile.addEventListener("change", () => {
   if (f) importArduino(f);
 });
 
+// ── 歐巴助教（雲端版）─────────────────────────────────────────────
+// 只在雲端版（離線版沒有）：帶著課堂代碼打開工具頁（#c=…，或瀏覽器記過）、而且老師打開了歐巴助教，就出現分頁「程式／歐巴助教」，
+// 全班都有（巴特 2026-12-06）。老師打開、關掉（dev/oba_on.bat、oba_off.bat）之後，學員切回這個分頁時重新問一次開了沒。
+// 對話跟著目前的作品（PRD「歐巴助教的對話」）：最上面寫「正在改：〈作品名稱〉」，每一句都是對「編輯區目前的程式」下指令
+// （送給歐巴的是學員這一句、目前的程式、尺寸、最近幾句對話，不送整段歷史）。換作品（點另一張範例卡片或「空白作品」）時對話重新開始，
+// 分頁裡也有「重新開始對話」；對話不跟著範例存。回來的程式直接放進編輯區並執行（不貼在對話裡），編譯失敗自動把錯誤訊息帶回去修一次。
+// 歐巴改完不會蓋掉範例（卡片照樣亮著，程式算「改過」）：要留下來就按「存成我的範例」（自己的範例按「存回」）。
+// 請求經過編譯站的 /oba/chat（課堂代碼照舊）轉給歐巴助教的容器（cloud/oba/server.js），對話只存在這個分頁
+const tabsEl = document.getElementById("tabs"), tabCode = document.getElementById("tabcode"), tabOba = document.getElementById("taboba");
+const obaEl = document.getElementById("oba"), obaLog = document.getElementById("obalog"), obaMsg = document.getElementById("obamsg");
+const obaSendBtn = document.getElementById("obasend"), obaResetBtn = document.getElementById("obareset"), obaWorkEl = document.getElementById("obawork");
+const codePanel = document.getElementById("codepanel");
+const oba = { enabled: false, checked: false, busy: false, history: [], tab: "code" };
+window.__bpOba = oba;
+const obaOn = () => CLOUD && oba.enabled && Boolean(classCode);
+function renderObaWork() { obaWorkEl.textContent = "正在改：" + workName(); }
+function setTab(t) {
+  oba.tab = t;
+  codePanel.hidden = t !== "code";
+  obaEl.hidden = t !== "oba";
+  tabCode.classList.toggle("on", t === "code"); tabCode.setAttribute("aria-selected", String(t === "code"));
+  tabOba.classList.toggle("on", t === "oba"); tabOba.setAttribute("aria-selected", String(t === "oba"));
+  document.getElementById("workbar").classList.toggle("obaon", t === "oba");   // 歐巴助教分頁：右上角的存檔、複製給 AI 的說明、匯出不顯示
+  if (t === "oba") { obaLog.scrollTop = obaLog.scrollHeight; if (!isMobile()) obaMsg.focus(); }   // 手機不自動跳出鍵盤（會把預覽推走）
+}
+// 分頁出不出現：雲端版照舊（帶課堂代碼、老師打開了才有）；開發版一直都有（巴特 2026-12-08：這一版要做的都顯示出來，不藏），
+// 沒接上歐巴助教時對話框最上面說明（#obaoff）。離線版沒有歐巴助教
+const obaOffEl = document.getElementById("obaoff");
+const obaShow = () => obaOn() || ver.target === "dev";
+function renderOba() {
+  tabsEl.hidden = !obaShow();
+  if (!obaShow() && oba.tab === "oba") setTab("code");
+  const off = obaShow() && !oba.enabled;
+  obaOffEl.hidden = !off;
+  obaOffEl.textContent = off ? "這台電腦還沒接上歐巴助教（要金鑰），現在送出去不會有回答。接上之後這個對話框就能用。" : "";
+}
+async function obaInit() {
+  let s = null;
+  try { s = await (await fetch("oba/status")).json(); } catch (_) { /* 問不到就當沒開 */ }
+  oba.enabled = Boolean(s && s.enabled);
+  oba.checked = true;
+  if (!obaLog.childElementCount) obaStart();
+  renderOba();
+}
+// 切回這個分頁時再問一次（老師可能剛打開或關掉）。不定時去問：主機沒人用時要能停下來
+document.addEventListener("visibilitychange", () => { if ((CLOUD || ver.target === "dev") && oba.checked && document.visibilityState === "visible") obaInit(); });
+// 對話裡的一行：me 學員、oba 歐巴、err 錯誤、note 說明、wait 等待中；head＝對話最上面的說明（不算對話）
+function obaLine(kind, text) {
+  const el = document.createElement("div");
+  el.className = kind === "head" ? "onote" : "bub " + kind;
+  el.textContent = text;
+  obaLog.appendChild(el);
+  obaLog.scrollTop = obaLog.scrollHeight;
+  return el;
+}
+// 開一段新的對話（換作品、按「重新開始對話」）。歐巴還在回答上一句時不清（回來的會接在新的對話裡，看起來很怪）
+function obaStart() {
+  if (oba.busy) return;
+  oba.history = [];
+  obaLog.textContent = "";
+  renderObaWork();
+  obaLine("head", "跟歐巴說你想怎麼改，例如：顏色換成藍色、按鈕 1 按下去的時候放一發煙火。歐巴改好會自動放進「程式」並執行。");
+}
+// 問一次歐巴（經過編譯站，課堂代碼照舊由 api() 帶上）。沒開（off）、這堂課額度用完（budget）都是一句 error，照樣顯示在對話裡
+async function obaAsk(message, fix) {
+  const body = JSON.stringify({ message, code: codeEl.value, size, history: oba.history.slice(-8), example: workName(), fix });
+  return jsonOf(await api("oba/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body }));
+}
+// 一來一回：問歐巴 → 回答顯示在對話裡 → 有程式就放進編輯區並執行 → 編譯失敗就帶錯誤訊息回去修一次（fix 那一輪不再修）
+async function obaTurn(message, fix) {
+  const wait = obaLine("wait", fix ? "歐巴照錯誤訊息修改中…" : "歐巴想一下…");
+  let j;
+  try { j = await obaAsk(message, fix); }
+  catch (_) { j = { ok: false, error: "連線失敗——網路斷了嗎？等一下再問一次" }; }
+  wait.remove();
+  if (!j.ok) { obaLine("err", j.error || "歐巴出了點問題，再問一次"); return; }
+  if (message) oba.history.push({ role: "user", text: message });
+  oba.history.push({ role: "assistant", text: j.reply });
+  obaLine("oba", j.reply);
+  if (typeof j.code !== "string" || !j.code.trim()) return;    // 只是回答問題：編輯區不動
+  if (dbg.on) await setDebug(false);           // 除錯模式開著：先離開，燒錄才不會燒成歐巴的程式卻還顯示零件檢查
+  codeEl.value = j.code;                       // 範例（loadedCode、currentId）不動：算是改過的程式
+  saveDraftSoon();
+  renderExButtons();
+  if (isMobile()) window.scrollTo(0, 0);       // 手機：捲回最上面的預覽，看歐巴改的效果（PRD「直式版面」）
+  const r = await run();
+  if (r && !r.ok && typeof r.log === "string") {
+    if (fix) { obaLine("note", "還是編譯失敗：換個說法再問一次，或請老師看看。"); return; }
+    obaLine("note", "這段程式編譯失敗了，請歐巴照錯誤訊息修一次…");
+    await obaTurn("", r.log);
+  }
+}
+async function obaSubmit() {
+  const message = obaMsg.value.trim();
+  if (!message || oba.busy) return;
+  obaMsg.value = "";
+  oba.busy = true;
+  obaSendBtn.disabled = true;
+  obaLine("me", message);
+  try { await obaTurn(message, ""); }
+  finally { oba.busy = false; obaSendBtn.disabled = false; if (!isMobile()) obaMsg.focus(); }
+}
+tabCode.addEventListener("click", () => setTab("code"));
+tabOba.addEventListener("click", () => setTab("oba"));
+obaSendBtn.addEventListener("click", obaSubmit);
+obaMsg.addEventListener("keydown", (e) => {
+  // Enter 送出、Shift+Enter 換行；注音、拼音選字時按的 Enter 不算
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); obaSubmit(); }
+});
+obaResetBtn.addEventListener("click", () => { obaStart(); setTab("oba"); });
+
 // ── 複製給 AI 的說明（AGENTS.md）：學員貼到自己的 AI 對話框，AI 就知道程式要怎麼寫 ──
 document.getElementById("aiguide").addEventListener("click", async () => {
   try {
-    const r = await fetch("/ai-guide");
+    const r = await fetch("ai-guide");
     if (!r.ok) throw new Error(r.status);
     await copyText(await r.text());
     statusEl.textContent = "✓ 已複製給 AI 的說明：貼到 AI 的對話框，再告訴它你想做什麼動畫";
@@ -1773,26 +3251,144 @@ document.getElementById("aiguide").addEventListener("click", async () => {
   }
 });
 
+// ── 手機直式：兩頁（巴特 2026-12-06 定）─────────────────────────────────
+// 畫面寬度不到 720 就分成兩頁：範例列表 → 點一個範例進到編輯頁（版面在 CSS 最後面的 @media）。
+// 同一組元件：作品名稱與存檔從分頁列搬到編輯頁最上面一排，尺寸從動作列搬到列表頁；畫面變寬（轉橫、拉大視窗）就搬回去。
+// 進編輯頁時記一筆瀏覽紀錄：手機的「上一頁」會回到列表，不會離開工具頁
+const mobileMq = matchMedia("(max-width: 719px)");
+const isMobile = () => mobileMq.matches;
+const workbarEl = document.getElementById("workbar"), sizeSegEl = document.getElementById("sizeseg");
+const aiGuideEl = document.getElementById("aiguide"), exExportEl = document.getElementById("exexport"), codeFootEl = document.getElementById("codefoot");
+function placeForWidth() {
+  const m = isMobile();
+  document.body.classList.toggle("mob", m);
+  if (m) {
+    document.getElementById("mtop").appendChild(workbarEl);
+    document.getElementById("listhead").appendChild(sizeSegEl);
+    codeFootEl.appendChild(aiGuideEl);            // 手機：最上面一排放不下，「複製給 AI 的說明」留在程式區下面
+  } else {
+    document.getElementById("tabhead").appendChild(workbarEl);
+    runBtn.after(sizeSegEl);
+    workbarEl.insertBefore(aiGuideEl, workbarEl.firstChild);   // 電腦版：排在右上角那一排的最前面（巴特 2026-12-08）
+  }
+  fitBar();
+}
+// ── 動作列排一排還是兩排（巴特 2026-12-10）──────────────────────────────
+// 只看視窗寬度，不看裡面現在開了什麼：一排放得下「無線上傳」那一組最寬的樣子（配對碼和 Wi-Fi 設定、配對碼的輸入框、
+// 還要問代碼時的代碼輸入框，取最寬的）才排一排，不然那一組一律排到第二排（.two，CSS 在「動作列排一排還是兩排」）。
+// 打開輸入框時動作列就不會多一行、程式區不會變矮（原本 1024、1366 寬打開代碼的輸入框，那一組被擠到下一行）。
+// 視窗大小變了、無線上傳的設定讀到了、存的代碼不對了（又要問代碼）才重算；輸入配對碼之後那一顆變短也不重算——不然按「確定」之後動作列又會跳一次
+const actionsEl = document.getElementById("actions");
+function widthOf(el) {            // 收起來的（hidden）也量：暫時拿掉 hidden、看不見、不佔位置，量完放回去（同一步裡做完，畫面不會閃）
+  if (!el.hidden) return el.getBoundingClientRect().width;
+  const css = el.style.cssText;
+  el.hidden = false;
+  el.style.position = "absolute";
+  el.style.visibility = "hidden";
+  const w = el.getBoundingClientRect().width;
+  el.hidden = true;
+  el.style.cssText = css;
+  return w;
+}
+function fitBar() {
+  if (isMobile() || otaBox.hidden) { actionsEl.classList.remove("two"); return; }
+  const gap = parseFloat(getComputedStyle(actionsEl).columnGap) || 0, igap = parseFloat(getComputedStyle(otaBox).columnGap) || 0;
+  const group = (els) => els.length ? els.reduce((s, el) => s + widthOf(el), 0) + igap * (els.length - 1) : 0;
+  const ota = otaShown();
+  const widest = Math.max(
+    group([...(ota ? [otaBtn, pairBtn] : []), ...(otaTwoStage && "serial" in navigator ? [wifiBtn] : [])]),   // 平常：無線上傳、配對碼、Wi-Fi 設定
+    ota ? group([otaBtn, pairBox]) : 0,                                                                    // 配對碼的輸入框打開
+    otaNeedCode ? group([otaBtn, codeBox]) : 0);                                                           // 代碼的輸入框打開
+  let row = widest;
+  for (const el of actionsEl.children) if (el !== otaBox && el.getBoundingClientRect().width > 0) row += el.getBoundingClientRect().width + gap;
+  actionsEl.classList.toggle("two", row > actionsEl.clientWidth + 0.5);
+}
+addEventListener("resize", fitBar);
+function mobileGo(page, push = true) {
+  if (!isMobile() && page === "edit") return;
+  const edit = page === "edit";
+  document.body.classList.toggle("mpage-edit", edit);
+  document.body.classList.toggle("mpage-list", !edit);
+  if (edit && push && !(history.state && history.state.babit === "edit")) history.pushState({ babit: "edit" }, "");
+  window.scrollTo(0, 0);
+}
+document.getElementById("back").addEventListener("click", () => {
+  if (history.state && history.state.babit === "edit") history.back();       // 回到進編輯頁之前那一筆（popstate 換頁）
+  else mobileGo("list");
+});
+addEventListener("popstate", () => mobileGo(history.state && history.state.babit === "edit" ? "edit" : "list", false));
+mobileMq.addEventListener("change", placeForWidth);
+placeForWidth();
+mobileGo("list", false);
+
+// ── Web Serial（USB 上傳、除錯模式）──────────────────────────────────
+// 「USB 上傳」和「除錯模式」看瀏覽器有沒有 Web Serial 決定出不出現，不看畫面寬度（PRD「直式版面」）：iPhone 沒有，上傳就只剩「無線上傳」
+const HAS_SERIAL = "serial" in navigator;
+flashBtn.hidden = !HAS_SERIAL;
+debugBtn.hidden = !HAS_SERIAL;
+
+// ── 傾斜（手機）：用手機自己的傾斜感測當燈板的六軸 ─────────────────────────
+// 預覽沒有感測器時函式庫會模擬左右搖擺；按「📱 傾斜」之後改用手機的重力方向（tilt.x() 往畫面右邊、tilt.y() 往畫面下面，單位 g），
+// 每一格經 bp_tilt_set 送進預覽。iPhone 要學員點一下同意才讀得到感測器，所以做成一顆按鈕（巴特 2026-12-06 列進要做的）
+const tiltBtn = document.getElementById("tilt");
+const tilt = { on: false, x: 0, y: 0, got: false };
+window.__bpTilt = tilt;     // 測試用
+tiltBtn.hidden = !("DeviceMotionEvent" in window);
+const clamp1 = (v) => Math.max(-1, Math.min(1, v));
+function onMotion(e) {
+  const g = e.accelerationIncludingGravity;
+  if (!g || g.x == null || g.y == null) return;
+  // accelerationIncludingGravity 是「抵抗重力」的方向：直立拿著時 y 約 +9.8、右邊往下時 x 約 −9.8
+  tilt.x = clamp1(-g.x / 9.81);
+  tilt.y = clamp1(g.y / 9.81);
+  tilt.got = true;
+}
+tiltBtn.addEventListener("click", async () => {
+  if (tilt.on) {
+    tilt.on = false;
+    removeEventListener("devicemotion", onMotion);
+    tiltBtn.classList.remove("on");
+    if (state.mod) previewPost({ type: "tilt", x: 0, y: 0 });   // 放平（模擬的搖擺要按一次 ▶ 執行才會回來）
+    statusEl.textContent = "傾斜：關掉了，預覽當成燈板平放";
+    return;
+  }
+  try {
+    if (typeof DeviceMotionEvent.requestPermission === "function" && (await DeviceMotionEvent.requestPermission()) !== "granted") {
+      statusEl.textContent = "沒有拿到傾斜感測的權限：要用的話再按一次「📱 傾斜」，跳出來的視窗按「允許」";
+      return;
+    }
+  } catch (e) { statusEl.textContent = "讀不到傾斜感測：" + (e.message || e); return; }
+  tilt.on = true; tilt.got = false;
+  addEventListener("devicemotion", onMotion);
+  tiltBtn.classList.add("on");
+  statusEl.textContent = "傾斜：歪歪看手機，預覽跟著動";
+  setTimeout(() => { if (tilt.on && !tilt.got) statusEl.textContent = "這台裝置沒有傳傾斜的資料過來（電腦通常沒有感測器）"; }, 2000);
+});
+
 // ── 開頁 ──────────────────────────────────────────────────────────
 // 先問編譯站是哪個部署目標，再照目標準備：雲端版把自己的範例換成存在瀏覽器、檢查能不能燒錄、還原上次的草稿；
 // 其他的連 Art-Net 橋。然後載入範例庫，載入第一個範例（或草稿）並執行：預覽直接出現畫面
 renderSize();
 (async () => {
   await loadVersion();
+  await otaInit();
   let draft = null;
+  // 這個瀏覽器沒有 Web Serial、也沒開無線上傳：完全不能上傳，先講（有無線上傳就不用講，手機本來就走無線）
+  if (!HAS_SERIAL && !otaOn) {
+    state.browserWarn = "這個瀏覽器不能把程式上傳到燈板（預覽可以用）。要上傳請用電腦上的 Chrome 或 Edge 開這個網址。";
+    renderWarn();
+  }
   if (CLOUD) {
+    await handoffOld();              // 舊網址（online.bato.tw）存的範例與草稿，第一次打開時搬過來
     store = browserStore;
     draft = readDraft();
-    if (!("serial" in navigator)) {
-      state.browserWarn = "這個瀏覽器不能把程式燒進板子（預覽可以用）。要燒錄請用電腦上的 Chrome 或 Edge 開這個網址。";
-      renderWarn();
-    }
   } else artnetConnect();
+  if (CLOUD || ver.target === "dev") obaInit();
   await loadGallery();
   if (!draft) { await loadFirstExample(); return; }
   codeEl.value = draft.code;
   loadedCode = typeof draft.loaded === "string" ? draft.loaded : "";
-  currentId = typeof draft.id === "string" && galleryList.some((e) => e.id === draft.id) ? draft.id : null;
+  currentId = typeof draft.id === "string" && (draft.id === BLANK_ID || galleryList.some((e) => e.id === draft.id)) ? draft.id : null;
   for (const c of cardsEl.querySelectorAll(".card")) c.classList.toggle("on", c.dataset.id === currentId);
   renderExButtons();
   run();
@@ -1800,6 +3396,8 @@ renderSize();
 
 runBtn.addEventListener("click", run);
 flashBtn.addEventListener("click", flash);
+otaBtn.addEventListener("click", otaSend);
+pairBtn.addEventListener("click", askPair);
 micBtn.addEventListener("click", useMic);
 toneBtn.addEventListener("click", useTone);
 sz8.addEventListener("click", () => switchSize(8));
