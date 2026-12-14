@@ -310,6 +310,9 @@
                  image-rendering:pixelated; box-shadow:0 0 0 1px #000;
                  animation:sprite calc(var(--frames) * 0.1s) steps(var(--frames)) infinite; }
   @keyframes sprite { to { background-position:calc(-96px * var(--frames)) 0; } }
+  /* 自己的範例：程式編不過、卡住，算不出縮圖，寫「程式有錯」（2026-12-13） */
+  .card .thumb.hint { animation:none; background-image:none; display:flex; align-items:center; justify-content:center; text-align:center;
+                      box-sizing:border-box; padding:8px; font-size:12px; line-height:1.4; color:#c9c4b4; }
   /* 標題一行，太長的用「…」收尾（完整的標題和說明在滑鼠提示） */
   .card .cname { font-size:13px; color:var(--ink); margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .gempty { font-size:12px; color:var(--ink2); padding:6px 2px; }
@@ -1308,6 +1311,7 @@ function previewFrame(d) {
   if (d.warn !== state.warn && (state.ticks === 10 || state.ticks % 60 === 0)) { state.warn = d.warn; renderWarn(); }   // 跑幾格後看有沒有「預覽正常、板子會出問題」的寫法
   const g = gridOf(N), fb = d.fb, gain = d.gain;
   state.fb = fb;                                          // 測試用：這一格的畫面
+  runThumbFeed(fb, pv.t);                                 // 自己的範例縮圖全黑時，拿執行的畫面當縮圖（見「執行時拍縮圖」）
   // 程式用 brightness() 調低亮度時預覽跟著變暗（預設亮度＝原本的樣子；板子另外乘上電源的亮度上限）
   ctx.clearRect(0, 0, 480, 480);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -1401,7 +1405,8 @@ async function run() {
     state.ticks = 0; state.warn = 0;
     state.panelWarn = panelWarnText(state.n);
     renderWarn();
-    stripAttach(info);                       // 這份程式有沒有燈條（#define STRIP）、魔杖（取樣率在載入時就設好了）
+    runThumbArm(code);                       // 跑的是存起來的那個範例、而它的縮圖不是確定有畫面：準備拍縮圖
+    stripAttach(info);                     // 這份程式有沒有燈條（#define STRIP）、魔杖（取樣率在載入時就設好了）
     statusEl.textContent = `✓ 執行中（往返 ${ms}ms）`;
     // 預覽跑起來了，接著在背景編韌體：編好了標籤才變「可以上傳」
     precompileFirmware(code).then((r) => { if (seq === runSeq && fw.code === code) runPill(fwPill(r)); });
@@ -2654,20 +2659,21 @@ function makeCard(ex) {
   b.dataset.id = ex.id;
   const th = document.createElement("div");
   th.className = "thumb";
-  const show = (src, frames) => {
-    th.style.backgroundImage = "url(" + src + ")";
-    th.style.setProperty("--frames", frames);
-  };
-  if (ex.thumbKey && thumbMade.get(ex.thumbKey)) show(thumbMade.get(ex.thumbKey), THUMB_FRAMES);    // 這一頁剛算過的直接用
-  else if (ex.thumbUrl) show(ex.thumbUrl, THUMB_FRAMES);                                            // 存在瀏覽器裡的範例：縮圖跟它存在一起
-  else if (ex.local) queueThumb(ex).then((url) => { if (url) show(url, THUMB_FRAMES); });           // 還沒算過：在這裡算
+  th.dataset.key = ex.thumbKey || "";
+  const show = (src, frames) => thumbShow(th, src, frames);
+  // 自己的範例（有 thumbKey）的縮圖要先看是不是全黑：全黑的換成學員執行時拍的（見「全黑的縮圖與執行時拍縮圖」）
+  const mine = (src, frames) => { if (src) thumbMine(ex, th, src, frames); };
+  const failed = (url) => { if (url === null) thumbHint(th, THUMB_HINT_FAIL); };                    // 確定算不出來（程式編不過、卡住）
+  if (ex.thumbKey && thumbMade.get(ex.thumbKey)) mine(thumbMade.get(ex.thumbKey), THUMB_FRAMES);    // 這一頁剛算過的直接用
+  else if (ex.thumbUrl) mine(ex.thumbUrl, THUMB_FRAMES);                                            // 存在瀏覽器裡的範例：縮圖跟它存在一起
+  else if (ex.local) queueThumb(ex).then((url) => { mine(url, THUMB_FRAMES); failed(url); });       // 還沒算過：在這裡算
   else if (ex.thumb) {
     // 讀圖的寬高推出格數（每格正方形），不必在清單裡另外標。網址帶上 thumbKey：程式改了就是另一張圖
     const src = ex.thumb + (ex.thumbKey ? "&k=" + ex.thumbKey : "");
     const im = new Image();
-    im.onload = () => show(src, Math.max(1, Math.round(im.naturalWidth / im.naturalHeight)));
-    // 編譯站沒有這張圖（自己的範例還沒算過縮圖）：在這裡算。算不出來（程式有錯、卡住）就留黑底
-    im.onerror = () => { if (ex.thumbKey) queueThumb(ex).then((url) => { if (url) show(url, THUMB_FRAMES); }); };
+    im.onload = () => { const frames = Math.max(1, Math.round(im.naturalWidth / im.naturalHeight)); if (ex.thumbKey) mine(src, frames); else show(src, frames); };
+    // 編譯站沒有這張圖（自己的範例還沒算過縮圖）：在這裡算
+    im.onerror = () => { if (ex.thumbKey) queueThumb(ex).then((url) => { mine(url, THUMB_FRAMES); failed(url); }); };
     im.src = src;
   }
   const nm = document.createElement("div");
@@ -2736,6 +2742,103 @@ addEventListener("message", (e) => {
 parent.postMessage({ ready: true }, "*");
 <\/script>`;
 const thumbMade = new Map();           // thumbKey → 算好的圖（data: 網址）
+
+// ── 全黑的縮圖與執行時拍縮圖（2026-12-13 巴特定）────────────────────────
+// 自動算縮圖時沒有人按按鈕、沒有聲音：要互動才會亮的程式拍到的是全黑。全黑＝28 格裡每個點的紅綠藍都小於 THUMB_DARK（螢幕上看起來就是黑的）。
+// 全黑的卡片照樣顯示那張黑的（巴特：不要寫「按按鈕或有聲音才會動」，維持全黑就好）；學員執行這個範例時，從預覽畫面第一次亮起來開始
+// 每 0.1 秒拍一格、拍滿 28 格，換成這張、存起來（下次開頁直接用）。只有全黑的才換（巴特：「只有全黑的時候再換」），自動縮圖有畫面的不動；
+// 只拍「編輯區跟存起來的範例一字不差」時跑的程式（改了還沒存，跑的是另一份程式）。編不過、卡住的寫「程式有錯」。
+const THUMB_DARK = 10, THUMB_HINT_FAIL = "程式有錯";
+const thumbBlack = new Set();          // thumbKey：縮圖全黑
+const thumbLit = new Set();            // thumbKey：縮圖有畫面（看過了，不用再解碼檢查）
+const thumbRun = new Map();            // thumbKey → { url, cv }：這一頁學員執行時拍到的
+// px 裡每 stride 個位元組是一個點的紅、綠、藍（預覽的畫面是 3，canvas 的像素是 4）
+const darkPixels = (px, stride) => {
+  for (let i = 0; i + 2 < px.length; i += stride) if (px[i] >= THUMB_DARK || px[i + 1] >= THUMB_DARK || px[i + 2] >= THUMB_DARK) return false;
+  return true;
+};
+function thumbShow(th, src, frames) {
+  th.classList.remove("hint");
+  th.textContent = "";
+  th.style.backgroundImage = "url(" + src + ")";
+  th.style.setProperty("--frames", frames);
+}
+function thumbHint(th, text) {
+  th.classList.add("hint");
+  th.textContent = text;
+  th.style.backgroundImage = "";
+}
+// 圖片是不是全黑（解不開、讀不到像素就當成不是：照原本的樣子顯示）
+async function imageDark(src) {
+  try {
+    const im = new Image();
+    im.src = src;
+    await im.decode();
+    const c = document.createElement("canvas");
+    c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const g = c.getContext("2d");
+    g.drawImage(im, 0, 0);
+    return darkPixels(g.getImageData(0, 0, c.width, c.height).data, 4);
+  } catch (_) { return false; }
+}
+// 自己的範例的卡片：全黑的換成這一頁執行時拍到的；還沒拍到（或本來就有畫面）顯示原本那張
+async function thumbMine(ex, th, src, frames) {
+  const key = ex.thumbKey;
+  if (!thumbLit.has(key) && !thumbBlack.has(key)) (await imageDark(src) ? thumbBlack : thumbLit).add(key);
+  const run = thumbBlack.has(key) && thumbRun.get(key);
+  if (run) adoptRunThumb(ex, run);
+  else thumbShow(th, src, frames);
+}
+// 全黑的換成執行時拍的：存起來（離線版上傳給編譯站，雲端版存在瀏覽器），畫面上這個範例的卡片跟著換
+function adoptRunThumb(ex, run) {
+  const key = ex.thumbKey;
+  thumbBlack.delete(key);
+  thumbLit.add(key);
+  thumbMade.set(key, run.url);
+  store.saveThumb(ex, run.cv, run.url);
+  for (const th of cardsEl.querySelectorAll(".card .thumb")) if (th.dataset.key === key) thumbShow(th, run.url, THUMB_FRAMES);
+}
+// 28 格（每格 N×N×3 個位元組）排成一列的縮圖
+function thumbCanvas(shots, N) {
+  const cv = document.createElement("canvas");
+  cv.width = N * THUMB_FRAMES;
+  cv.height = N;
+  const g = cv.getContext("2d"), img = g.createImageData(cv.width, N);
+  shots.forEach((fb, i) => {
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const s = (y * N + x) * 3, d = (y * cv.width + i * N + x) * 4;
+      img.data[d] = fb[s]; img.data[d + 1] = fb[s + 1]; img.data[d + 2] = fb[s + 2]; img.data[d + 3] = 255;
+    }
+  });
+  g.putImageData(img, 0, 0);
+  return cv;
+}
+// 執行時拍縮圖：run() 載入好預覽就準備（runThumbArm），預覽每算好一格給它看（runThumbFeed，跟縮圖一樣用程式畫的原色，不乘亮度）
+const runCap = { key: null, ex: null, n: 0, shots: [], next: 0 };
+function runThumbArm(code) {
+  runCap.key = null;
+  runCap.shots = [];
+  const ex = currentExample();
+  if (!ex || !ex.mine || !ex.thumbKey || code !== loadedCode || thumbLit.has(ex.thumbKey) || thumbRun.has(ex.thumbKey)) return;
+  Object.assign(runCap, { key: ex.thumbKey, ex, n: state.n });
+}
+function runThumbFeed(fb, t) {
+  if (!runCap.key || state.n !== runCap.n) return;
+  if (!runCap.shots.length) {
+    if (darkPixels(fb, 3)) return;            // 還沒亮：等畫面第一次亮起來
+    runCap.next = t;
+  }
+  if (t < runCap.next - 1e-6) return;
+  runCap.shots.push(fb.slice());
+  runCap.next = (t - runCap.next > 0.1 ? t : runCap.next) + 0.1;   // 每 0.1 秒一格；預覽慢下來（掉格）時從現在接著拍
+  if (runCap.shots.length < THUMB_FRAMES) return;
+  const ex = runCap.ex, cv = thumbCanvas(runCap.shots, runCap.n);
+  runCap.key = null;
+  runCap.shots = [];
+  const run = { url: cv.toDataURL("image/png"), cv };
+  thumbRun.set(ex.thumbKey, run);
+  if (thumbBlack.has(ex.thumbKey)) adoptRunThumb(ex, run);   // 自動縮圖還沒算完的：算完是全黑才換（thumbMine）
+}
 // 確定算不出來的（程式編不過、卡住、畫面格式不對）記在瀏覽器裡：之後開頁不再自動重跑那份程式。
 // 鑰匙跟著程式內容變，程式改了自然會再試一次。一時的問題（編譯站沒回應）不記
 const THUMB_FAIL_KEY = "babit.thumbFail";
@@ -2802,19 +2905,12 @@ async function makeThumb(ex) {
   const N = out && out.ok === true && (out.N === 8 || out.N === 16) ? out.N : 0;
   if (!N || !Array.isArray(out.shots) || out.shots.length !== THUMB_FRAMES ||
       !out.shots.every((s) => s instanceof Uint8Array && s.length === N * N * 3)) return null;
-  const cv = document.createElement("canvas");
-  cv.width = N * THUMB_FRAMES;
-  cv.height = N;
-  const g = cv.getContext("2d"), img = g.createImageData(cv.width, N);
-  out.shots.forEach((fb, i) => {
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const s = (y * N + x) * 3, d = (y * cv.width + i * N + x) * 4;
-      img.data[d] = fb[s]; img.data[d + 1] = fb[s + 1]; img.data[d + 2] = fb[s + 2]; img.data[d + 3] = 255;
-    }
-  });
-  g.putImageData(img, 0, 0);
-  const url = cv.toDataURL("image/png");
-  store.saveThumb(ex, cv, url);         // 存起來下次直接用（離線版上傳給編譯站，雲端版存在瀏覽器）
+  const dark = out.shots.every((fb) => darkPixels(fb, 3));
+  (dark ? thumbBlack : thumbLit).add(ex.thumbKey);
+  const cv = thumbCanvas(out.shots, N), url = cv.toDataURL("image/png");
+  // 存起來下次直接用（離線版上傳給編譯站，雲端版存在瀏覽器）。全黑、而這一頁已經執行過拍到了的不存黑的：
+  // 卡片會換成拍到的那張再存（thumbMine），兩張一起上傳的話黑的可能後到、蓋掉拍到的
+  if (!(dark && thumbRun.has(ex.thumbKey))) store.saveThumb(ex, cv, url);
   return url;
 }
 

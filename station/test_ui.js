@@ -1000,7 +1000,7 @@ export class ESPLoader {
           const c = [...document.querySelectorAll(".card")].find((x) => x.querySelector(".cname").textContent === n);
           if (!c) return null;
           const th = c.querySelector(".thumb");
-          return { bg: th.style.backgroundImage.slice(0, 40), frames: th.style.getPropertyValue("--frames") };
+          return { bg: th.style.backgroundImage.slice(0, 40), frames: th.style.getPropertyValue("--frames"), text: th.textContent.trim() };
         }, name);
         const title0 = await tp.title();
         await tp.waitForFunction((n) => {
@@ -1022,11 +1022,11 @@ export class ESPLoader {
         await new Promise((ok) => setTimeout(ok, 9000));
         const t0 = Date.now();
         const stuckCard = await cardThumb(TH + "_卡住"), sneakCard = await cardThumb(TH + "_夾帶");
-        say(!!stuckCard && stuckCard.bg === "" && Date.now() - t0 < 2000, "卡住的程式算不出縮圖：卡片留黑底，頁面沒有被卡住（" + (Date.now() - t0) + " 毫秒就回應）");
+        say(!!stuckCard && stuckCard.bg === "" && stuckCard.text === "程式有錯" && Date.now() - t0 < 2000, "卡住的程式算不出縮圖：卡片寫「程式有錯」，頁面沒有被卡住（" + (Date.now() - t0) + " 毫秒就回應）");
         // 2026-12-13 起編譯站核對編出來的東西（preview_guard.js）：夾帶 JavaScript 的程式編不過，縮圖算不出來，那段程式一次都沒跑。
         // 沙箱本身擋不擋得住（編譯站被騙過的時候），在 test_ui_sandbox.js 用假的編譯結果測
-        say(!!sneakCard && sneakCard.bg === "" && !fs.existsSync(planted) && (await tp.title()) === title0,
-            "夾帶 JavaScript 的程式：編譯站不放行，縮圖算不出來（卡片留黑底），沒有多出範例檔");
+        say(!!sneakCard && sneakCard.bg === "" && sneakCard.text === "程式有錯" && !fs.existsSync(planted) && (await tp.title()) === title0,
+            "夾帶 JavaScript 的程式：編譯站不放行，縮圖算不出來（卡片寫「程式有錯」），沒有多出範例檔");
         // 跟 station/thumb.js 的算法一致：同一份程式，工具頁算的縮圖每一個像素都跟 node 算的一樣
         const { loadModule } = require("./load_module.js");
         const { renderThumb } = require("./thumb.js");
