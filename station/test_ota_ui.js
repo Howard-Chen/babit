@@ -138,6 +138,63 @@ const alive = () => new Promise((resolve) => {
     await page.click("#ota");
     say(await waitText(/失敗：置物櫃不收：代碼不對/), "其他失敗：說原因「" + await text("#otastat") + "」");
 
+    // 記住輸入過的燈板（巴特 2026-12-14：手上三塊燈板，每次換都要重打配對碼）：標籤「燈板 4827」左邊貼一條窄的直條叉叉（忘掉這塊）、
+    // 右邊貼一條窄的直條箭頭（換下一塊，輪流）。記在瀏覽器 babit.pairs（照第一次輸入的順序），目前這塊照舊是 babit.pair
+    console.log("── 記住輸入過的燈板：左邊叉叉忘掉、右邊換下一塊");
+    {
+      const pairs = () => page.evaluate(() => JSON.parse(localStorage.getItem("babit.pairs") || "null"));
+      const cur = () => page.evaluate(() => localStorage.getItem("babit.pair"));
+      const rect = (sel) => page.$eval(sel, (el) => { const r = el.getBoundingClientRect(); return { x: r.left, r: r.right, y: r.top, b: r.bottom, w: r.width, h: r.height }; });
+      const addPair = async (v) => { await page.click("#pair"); await typePair(v); };
+      say(JSON.stringify(await pairs()) === '["4827","1234"]' && await cur() === "1234", "輸入過的兩塊都記住（babit.pairs " + JSON.stringify(await pairs()) + "），目前是 1234");
+      say(await shown("#pairx") && await shown("#pairnext"), "兩塊以上：標籤左邊有叉叉、右邊有箭頭");
+      const bx = await rect("#pairx"), bp = await rect("#pair"), bn = await rect("#pairnext");
+      say(bx.w <= 18 && bn.w <= 18 && bx.h > bx.w * 1.5 && bn.h > bn.w * 1.5, `叉叉、箭頭是窄的直條（${Math.round(bx.w)}×${Math.round(bx.h)}、${Math.round(bn.w)}×${Math.round(bn.h)}）`);
+      say(Math.abs(bx.r - bp.x) <= 1 && Math.abs(bp.r - bn.x) <= 1 && Math.abs(bx.y - bp.y) <= 1 && Math.abs(bx.b - bp.b) <= 1 && Math.abs(bn.y - bp.y) <= 1 && Math.abs(bn.b - bp.b) <= 1,
+          "貼在標籤兩邊、跟標籤一樣高（連成一塊）");
+      say(bn.r - bx.x <= 125, `整塊很小（寬 ${Math.round(bn.r - bx.x)}px）`);
+      await page.click("#pairnext");
+      say((await text("#pair")) === "燈板 4827" && await cur() === "4827", "按箭頭：換到 4827");
+      await page.click("#pairnext");
+      say((await text("#pair")) === "燈板 1234" && await cur() === "1234", "再按：回到 1234（輪流）");
+      await addPair("6650");
+      say(JSON.stringify(await pairs()) === '["4827","1234","6650"]' && (await text("#pair")) === "燈板 6650", "點標籤輸入新的 6650：加在最後、換過去");
+      await addPair("4827");
+      say(JSON.stringify(await pairs()) === '["4827","1234","6650"]' && (await text("#pair")) === "燈板 4827", "輸入記過的 4827：不重複記、順序不變、換過去");
+      await page.click("#pairnext");
+      await page.click("#pairnext");
+      await page.click("#pairnext");
+      say((await text("#pair")) === "燈板 4827", "三塊輪流一圈回到 4827");
+      await page.click("#pair");
+      say(await shown("#pairbox") && !(await shown("#pairx")) && !(await shown("#pairnext")), "打開輸入框時叉叉、箭頭跟著標籤收起來");
+      await page.click("#paircancel");
+      fake.send = { ok: true, seq: 9, size: 400000 };
+      fake.statuses = [{ ready: false, seq: 0, board: { state: "done", pct: 100, err: "", ago: 0 } }];
+      await page.click("#pairnext");
+      const before = fake.sent.length;
+      await page.click("#ota");
+      say(await waitText(/上傳完成/) && fake.sent.length === before + 1 && fake.sent[before].pair === "1234", "換到 1234 再按無線上傳：送給 1234（" + (fake.sent[before] || {}).pair + "）");
+      await page.click("#pairx");
+      say((await text("#pair")) === "燈板 6650" && await cur() === "6650" && JSON.stringify(await pairs()) === '["4827","6650"]', "按叉叉：忘掉 1234，換到下一塊 6650（" + JSON.stringify(await pairs()) + "）");
+      await page.reload({ waitUntil: "load" });
+      await page.waitForFunction(() => !document.getElementById("ota").hidden, { timeout: 30000 }).catch(() => {});
+      say((await text("#pair")) === "燈板 6650" && await shown("#pairnext"), "重新整理：還記得 6650 和 4827");
+      await page.click("#pairnext");
+      say((await text("#pair")) === "燈板 4827", "按箭頭：6650 的下一塊回到 4827");
+      await page.click("#pairx");
+      say((await text("#pair")) === "燈板 6650" && await shown("#pairx") && !(await shown("#pairnext")), "只剩一塊：留叉叉、沒有箭頭");
+      await page.click("#pairx");
+      say((await text("#pair")) === "填入燈板配對碼" && !(await shown("#pairx")) && !(await shown("#pairnext")) && !(await cur()) && JSON.stringify(await pairs()) === "[]",
+          "全部忘掉：回到「填入燈板配對碼」，叉叉、箭頭都不出現");
+      await page.evaluate(() => { localStorage.removeItem("babit.pairs"); localStorage.setItem("babit.pair", "4827"); });
+      await page.reload({ waitUntil: "load" });
+      await page.waitForFunction(() => !document.getElementById("ota").hidden, { timeout: 30000 }).catch(() => {});
+      say((await text("#pair")) === "燈板 4827" && await shown("#pairx") && !(await shown("#pairnext")), "舊版只記一個號碼的瀏覽器：那一塊照樣在、可以忘掉");
+      for (const v of ["1001", "1002", "1003", "1004", "1005", "1006", "1007", "1008"]) await addPair(v);
+      const p9 = await pairs();
+      say(p9.length === 8 && p9[0] === "1001" && p9[7] === "1008" && (await text("#pair")) === "燈板 1008", "最多記 8 塊：再多就擠掉最早的（" + JSON.stringify(p9) + "）");
+    }
+
     console.log("── 分段寫的函式（頁面裡的同一份）");
     const parts = await page.evaluate(() => window.__bpOta.usbParts(new Uint8Array(0x20000), true).map((p) => [p.address, p.data.length]));
     say(JSON.stringify(parts) === JSON.stringify([[0, 0x9000], [0xe000, 0x20000 - 0xe000]]), "usbParts：" + JSON.stringify(parts));

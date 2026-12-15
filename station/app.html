@@ -74,6 +74,19 @@
   #ota { --face:#757EB7; --kl:#4a528c; --ke:#555d9a; color:#fff;
          text-shadow:0 0 1px rgba(25,28,70,.95), 0 0 1px rgba(25,28,70,.95); }
   #pair { --face:#c4c2ba; --kl:transparent; --ke:transparent; box-shadow:none; font-weight:500; }
+  /* 記住輸入過的燈板（巴特 2026-12-14：手上好幾塊燈板，每次換都要重打配對碼）：標籤左邊貼一條窄的直條「×」忘掉這塊、
+     右邊貼一條窄的直條「›」換下一塊（輪流）；三個連成一塊小標籤，不另外開畫面。標籤收起來（打開輸入框）時兩條跟著收 */
+  #pairtag { display:inline-flex; align-items:stretch; border-radius:4px; overflow:hidden; }
+  #pairtag:has(> #pair[hidden]), #pairx[hidden], #pairnext[hidden] { display:none; }
+  #pairtag button { border-radius:0; }
+  #pairtag button:active:not(:disabled) { transform:none; box-shadow:none; }
+  #pairtag button:focus-visible { outline-offset:-2px; }
+  #pairtag:has(> #pairx:not([hidden])) #pair { padding-left:7px; }
+  #pairtag:has(> #pairnext:not([hidden])) #pair { padding-right:7px; }
+  #pairx, #pairnext { --face:#b3b0a5; --kl:transparent; --ke:transparent; box-shadow:none; width:14px; padding:0;
+                      display:flex; align-items:center; justify-content:center; font:700 14px/1 sans-serif; color:#4a4943; }
+  #pairx:hover { --face:#e3a59d; color:#7a1a12; }
+  #pairnext:hover { --face:#a19e92; color:#1d1d1b; }
   /* 狀態標籤（2026-12-06 巴特定）：一顆小標籤，同一時間只顯示一種，每種有圖示；只有「上傳完成」是綠色。
      位置（巴特 2026-12-08）：動作列下面那一行的最左邊，就是原本寫「✓ 執行中」的地方，取代那一句（原本放在動作列最右邊）。
      細節（韌體大小、各段秒數）放在 #fwstat／#otastat，滑鼠移上去看得到 */
@@ -530,7 +543,7 @@
       <button id="sz16" class="mini" type="button" title="16×16 燈板的範例">16×16</button>
     </span>
     <button id="flash" type="button" title="用 USB 線把程式上傳到燈板（要用電腦上的 Chrome 或 Edge）">🔌 USB 上傳</button>
-    <span id="otabox" hidden><button id="ota" type="button" hidden title="不用接線：程式送到雲端，燈板自己來拿">📡 無線上傳</button><button id="pair" class="mini" type="button" hidden title="燈板更新模式時上面顯示的 4 位數字；點一下可以改"></button><span id="pairbox" hidden>
+    <span id="otabox" hidden><button id="ota" type="button" hidden title="不用接線：程式送到雲端，燈板自己來拿">📡 無線上傳</button><span id="pairtag"><button id="pairx" type="button" hidden aria-label="忘掉這塊燈板的配對碼">×</button><button id="pair" class="mini" type="button" hidden title="燈板更新模式時上面顯示的 4 位數字；點一下可以改、加一塊"></button><button id="pairnext" type="button" hidden title="換下一塊輸入過的燈板（輪流）" aria-label="換下一塊燈板">›</button></span><span id="pairbox" hidden>
       <input id="pairin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="4 位數" aria-label="燈板上的 4 位數">
       <button id="pairok" class="mini" type="button">確定</button>
       <button id="paircancel" class="mini" type="button">取消</button>
@@ -1702,8 +1715,53 @@ let otaNeedCode = false, otaAsk = false;
 const otaShown = () => otaOn || otaNeedCode;
 // 細節寫在 #otastat（狀態標籤的滑鼠提示）；給學員看的是狀態標籤和動作列下面那一行
 const setOta = (t) => { otaStat.textContent = t; otaStat.hidden = !t; if (t) pillEl.title = t; };
-// 還沒輸入過：寫「填入燈板配對碼」（巴特 2026-12-08：「燈板 ？」看不懂）；輸入過：「燈板 4827」
-const renderPair = () => { const p = stored(PAIR_KEY); pairBtn.textContent = /^\d{4}$/.test(p) ? "燈板 " + p : "填入燈板配對碼"; };
+// 記住輸入過的燈板（巴特 2026-12-14）：babit.pairs 照第一次輸入的順序（左右換才換得準，用過不往前排），最多 8 塊、
+// 再多擠掉最早的；目前這塊照舊記在 babit.pair（上傳用它）。舊版只記一個號碼的瀏覽器，那一個也算進來
+const PAIRS_KEY = "babit.pairs", PAIRS_MAX = 8;
+const pairTag = document.getElementById("pairtag"), pairX = document.getElementById("pairx"), pairNext = document.getElementById("pairnext");
+function pairList() {
+  let a = [];
+  try { a = JSON.parse(stored(PAIRS_KEY) || "[]"); } catch (_) {}
+  if (!Array.isArray(a)) a = [];
+  a = a.filter((p, i) => typeof p === "string" && /^\d{4}$/.test(p) && a.indexOf(p) === i);
+  const p = stored(PAIR_KEY);
+  if (/^\d{4}$/.test(p) && !a.includes(p)) a.push(p);
+  return a;
+}
+const savePairs = (a) => remember(PAIRS_KEY, JSON.stringify(a));
+function pairUse(v) {                   // 換到 v；沒記過的加在最後
+  const a = pairList();
+  if (!a.includes(v)) a.push(v);
+  while (a.length > PAIRS_MAX) a.shift();
+  savePairs(a);
+  remember(PAIR_KEY, v);
+  renderPair();
+}
+// 還沒輸入過：寫「填入燈板配對碼」（巴特 2026-12-08：「燈板 ？」看不懂）；輸入過：「燈板 4827」，左邊「×」、記了兩塊以上右邊「›」
+const renderPair = () => {
+  const p = stored(PAIR_KEY), has = /^\d{4}$/.test(p);
+  pairBtn.textContent = has ? "燈板 " + p : "填入燈板配對碼";
+  pairX.hidden = !has;
+  pairNext.hidden = !has || pairList().length < 2;
+  pairX.title = has ? `忘掉燈板 ${p} 的配對碼` : "";
+};
+pairNext.addEventListener("click", () => {
+  const a = pairList();
+  if (a.length < 2) return;
+  remember(PAIR_KEY, a[(a.indexOf(stored(PAIR_KEY)) + 1) % a.length]);
+  savePairs(a);
+  renderPair();
+});
+pairX.addEventListener("click", () => {  // 忘掉這塊，換到排在它後面的那一塊；全部忘掉就回到「填入燈板配對碼」
+  const a = pairList(), i = a.indexOf(stored(PAIR_KEY));
+  if (i < 0) return;
+  a.splice(i, 1);
+  savePairs(a);
+  if (a.length) remember(PAIR_KEY, a[i % a.length]);
+  else { try { localStorage.removeItem(PAIR_KEY); } catch (_) {} }
+  renderPair();
+  if (!a.length) fitBar();               // 「填入燈板配對碼」比「燈板 4827」長：動作列重算一次
+});
 async function otaInit() {
   let c = {};
   try { c = (await (await fetch("ota/config")).json()) || {}; } catch (_) {}
@@ -1749,8 +1807,7 @@ function pairDone(v) {
 function pairSubmit() {
   const v = pairIn.value.trim().replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));   // 全形數字也收
   if (!/^\d{4}$/.test(v)) { pairErr.textContent = "要 4 位數字，例如 4827"; pairErr.hidden = false; pairIn.focus(); return; }
-  remember(PAIR_KEY, v);
-  renderPair();
+  pairUse(v);
   pairDone(v);
 }
 document.getElementById("pairok").addEventListener("click", pairSubmit);
@@ -3386,13 +3443,24 @@ function widthOf(el) {            // 收起來的（hidden）也量：暫時拿�
   el.style.cssText = css;
   return w;
 }
+function pairTagWidth() {         // 配對碼標籤連兩邊的 ×、›：標籤收起來（打開輸入框）時整塊不顯示，也量平常的樣子
+  if (!pairBtn.hidden) return pairTag.getBoundingClientRect().width;
+  const css = pairTag.style.cssText;
+  pairBtn.hidden = false;
+  pairTag.style.position = "absolute";
+  pairTag.style.visibility = "hidden";
+  const w = pairTag.getBoundingClientRect().width;
+  pairBtn.hidden = true;
+  pairTag.style.cssText = css;
+  return w;
+}
 function fitBar() {
   if (isMobile() || otaBox.hidden) { actionsEl.classList.remove("two"); return; }
   const gap = parseFloat(getComputedStyle(actionsEl).columnGap) || 0, igap = parseFloat(getComputedStyle(otaBox).columnGap) || 0;
-  const group = (els) => els.length ? els.reduce((s, el) => s + widthOf(el), 0) + igap * (els.length - 1) : 0;
+  const group = (els) => els.length ? els.reduce((s, el) => s + (el === pairTag ? pairTagWidth() : widthOf(el)), 0) + igap * (els.length - 1) : 0;
   const ota = otaShown();
   const widest = Math.max(
-    group([...(ota ? [otaBtn, pairBtn] : []), ...(otaTwoStage && "serial" in navigator ? [wifiBtn] : [])]),   // 平常：無線上傳、配對碼、Wi-Fi 設定
+    group([...(ota ? [otaBtn, pairTag] : []), ...(otaTwoStage && "serial" in navigator ? [wifiBtn] : [])]),   // 平常：無線上傳、配對碼（連兩邊的 ×、›）、Wi-Fi 設定
     ota ? group([otaBtn, pairBox]) : 0,                                                                    // 配對碼的輸入框打開
     otaNeedCode ? group([otaBtn, codeBox]) : 0);                                                           // 代碼的輸入框打開
   let row = widest;

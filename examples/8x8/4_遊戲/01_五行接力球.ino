@@ -11,7 +11,7 @@ struct Ball { int e, s; };                 // 球的屬性、大小
 // ───── 可以調的地方 ─────
 const float BRIGHT = 0.3f;                 // 整面亮度 0–1：接充電器、行動電源時才有差；接電腦時板子固定同一個亮度
 const float STAY_SEC = 1.9f;               // 球走了之後，留在板子上的效果維持幾秒
-const int ICON_SIZE = 4;                   // 平常亮著的「自己的屬性」那顆球多大（1–10）
+const int ICON_SIZE = 6;                   // 平常亮著的「自己的屬性」那顆球多大（1–10）
 const float WAIT_DIM = 0.35f;              // 播放中、球還沒到的時候，自己的屬性有多亮（0–1）
 const float PRE_GLOW = 0.12f;              // 球快到的時候，整片先微微亮起來有多亮（0–1）
 const float LOST_SEC = 3.0f;               // 幾秒沒收到主控板就改成自己玩（原本連著的話，右上角閃洋紅色）
@@ -20,8 +20,16 @@ const float SOLO_MAX = 2.5f;               // 自己玩的時候，旋鈕轉到�
 const int SOLO_RING = 2;                   // 自己玩的時候，假裝幾片排成一圈（自己是 1 號，其他號沒有人）：越多，球繞回來越久
 const int SOLO_SIZE = 3;                   // 自己玩的時候，球一開始的大小（1–10）
 // 五種屬性的顏色，順序是 木、火、土、金、水，最後一組是還沒有屬性的球。每組三個數字是 紅、綠、藍（0–255）
-const C3 BALL_CORE[6] = {{60, 255, 60}, {255, 45, 0}, {150, 90, 6}, {255, 255, 255}, {140, 205, 255}, {120, 120, 120}};   // 球的中心
-const C3 BALL_EDGE[6] = {{0, 220, 30}, {255, 0, 0}, {90, 50, 2}, {190, 210, 255}, {20, 80, 255}, {50, 50, 50}};          // 球的邊緣、火星、水滴
+const C3 BALL_CORE[6] = {{60, 255, 60}, {255, 45, 0}, {150, 90, 6}, {255, 255, 255}, {90, 160, 255}, {120, 120, 120}};   // 球的中心（木的球是葉子、火的球是火球，顏色在下面另外設）
+const C3 BALL_EDGE[6] = {{0, 220, 30}, {255, 0, 0}, {90, 50, 2}, {190, 210, 255}, {20, 80, 255}, {50, 50, 50}};          // 球的邊緣
+const C3 LEAF_BODY = {0, 210, 40};         // 木：葉子
+const C3 LEAF_VEIN = {150, 255, 110};      // 木：葉脈
+const C3 FIRE_HOT = {255, 230, 120};       // 火：火球中心、剛冒出來的火星
+const C3 FIRE_MID = {255, 120, 0};         // 火：火球
+const C3 FIRE_COOL = {255, 20, 0};         // 火：火球邊緣、火焰尾巴
+const C3 WATER_SHINE = {225, 245, 255};    // 水：水滴上的亮光
+const C3 DUST_LIGHT = {170, 120, 40};      // 土：落地揚起的塵土
+const C3 DUST_DARK = {120, 85, 40};
 const C3 SPROUT_STEM = {0, 130, 15};       // 木：莖
 const C3 SPROUT_LEAF = {20, 240, 30};      // 木：葉子
 const C3 SPROUT_TIP = {70, 255, 50};       // 木：最上面的芽
@@ -61,10 +69,11 @@ int grow(int a, int b) {                   // 球從屬性 a 進到屬性 b：�
 const float MID_Y = (HEIGHT - 1) / 2.0f;   // 畫面正中間是第幾列
 const int GROUND_Y = HEIGHT - 1;           // 最下面一列
 
-struct Spark { float x, y, vx, vy, g, life, age; C3 c; bool tw, on; };   // 飄出來的小點：火星、碎石、水滴、亮點
+enum { P_PLAIN, P_LEAF, P_EMBER, P_DUST, P_STAR, P_DROP, P_SPLASH };   // 飄出來的小點：炸開的點、小葉子、火星、塵土、星星、水滴、水花
+struct Spark { float x, y, vx, vy, g, life, age; C3 c; int kind; bool on; };
 struct Mark { int x, e, side; float t0, h, y0; bool on; };               // 球走過某一欄之後，留在那一欄的東西
 struct Slash { int x0, len, dir; float t0; bool on; };                   // 金留下的一道斜的刀痕
-const int SPARKS = 40, MARKS = 24, SLASHES = 6;
+const int SPARKS = 60, MARKS = 24, SLASHES = 6;
 Spark sparks[SPARKS];
 Mark marks[MARKS];
 Slash slashes[SLASHES];
@@ -98,14 +107,18 @@ float iconK = 0;                           // 「自己的屬性」那顆球現�
 int lastMode = IDLE;
 float lastSec = 0;
 
+float spawnAcc = 0;                        // 小點還欠幾顆沒冒出來
+float prevBounce = -1;                     // 土：上一格離地的程度
+bool landed = false;                       // 土：這一跳落地揚過塵土了
+
 C3 mix(C3 a, C3 b, float k) { return {a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k}; }
 int toByte(float v) { return v < 0 ? 0 : (v > 255 ? 255 : (int)(v + 0.5f)); }
 float rnd() { return random(10000) / 10000.0f; }
-float ballRadius(int s) { return 0.5f + (s - 1) * 0.35f; }   // 大小 1 是一顆燈，10 差不多佔滿一片
+float ballRadius(int s) { return 0.35f + (s - 1) * 0.22f; }   // 大小 3 大約 2 格寬，10 大約 5 格寬
 float triWave(float u) { return 2 * fabsf(2 * (u - floorf(u + 0.5f))) - 1; }
 
 void addPx(int x, int y, C3 c, float k) {  // 在一格上加亮
-  if (x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) return;
+  if (x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT || k <= 0) return;
   k *= gain;
   fb[y][x][0] += c.r * k;
   fb[y][x][1] += c.g * k;
@@ -131,32 +144,76 @@ float ballRow(int e, float x, float t, int s) {
   return MID_Y;                                                                           // 還沒有屬性：直直飛
 }
 
-void drawBall(float x, float y, float r, int e, float t) {
-  C3 c = BALL_CORE[e], p = BALL_EDGE[e];
-  if (r < 0.7f) { addSoft(x, y, c, 1); return; }
-  int cx = (int)roundf(x), cy = (int)roundf(y), R = (int)ceilf(r) + 2;
+void disc(float x, float y, float rr, C3 c, float k) {   // 圓點：半徑 rr 以內亮 k，外面一圈淡淡的
+  int cx = (int)roundf(x), cy = (int)roundf(y), R = (int)ceilf(rr) + 1;
   for (int dx = -R; dx <= R; dx++)
     for (int dy = -R; dy <= R; dy++) {
-      int gx = cx + dx, gy = cy + dy;
-      float ax = fabsf(gx - x), ay = fabsf(gy - y), d, k, m;
-      if (e == EARTH) {                    // 土：方形石頭，表面有深淺斑點
-        d = fmaxf(ax, ay);
-        k = d <= r ? 1 : (d <= r + 0.6f ? 0.3f : 0);
-        m = d <= r * 0.45f ? 1 : 0;
-        if (k == 1 && ((dx * 7 + dy * 13) & 3) == 0) k = 0.45f;
-      } else if (e == METAL) {             // 金：菱形
-        d = (ax + ay) * 0.8f;
-        k = d <= r ? 1 : (d <= r + 0.5f ? 0.35f : 0);
-        m = d <= r * 0.6f ? 1 : 0;
-      } else {                             // 木、火、水：圓的；火的邊緣會閃動
-        float rr = e == FIRE ? r * (1 + 0.12f * sinf(t * 31)) : r;
-        d = sqrtf(ax * ax + ay * ay);
-        k = fminf(1, (1 - d / (rr + 0.5f)) * 1.7f);
-        m = fmaxf(0, k);
-        if (k > 0) k = 0.25f + 0.75f * k;
-      }
-      if (k > 0) addPx(gx, gy, mix(p, c, m), k);
+      float d = hypotf(cx + dx - x, cy + dy - y);
+      if (d <= rr) addPx(cx + dx, cy + dy, c, k);
+      else if (d <= rr + 0.6f) addPx(cx + dx, cy + dy, c, k * 0.3f);
     }
+}
+
+void drawBall(float x, float y, float r, int e, float t) {
+  int cx = (int)roundf(x), cy = (int)roundf(y), R = (int)ceilf(r) + 2;
+  if (e == WOOD) {                         // 木：一片葉子，邊飛邊擺動
+    float th = 0.45f + 0.55f * sinf(t * 6), ca = cosf(th), sa = sinf(th), L = 1.25f * r + 0.5f, W = 0.55f * r + 0.35f;
+    for (int dx = -R; dx <= R; dx++)
+      for (int dy = -R; dy <= R; dy++) {
+        int gx = cx + dx, gy = cy + dy;
+        float px = gx - x, py = gy - y, u = px * ca + py * sa, v = -px * sa + py * ca, d = (u / L) * (u / L) + (v / W) * (v / W);
+        if (d <= 1) addPx(gx, gy, fabsf(v) < 0.4f && fabsf(u) < L * 0.85f ? LEAF_VEIN : LEAF_BODY, 1);
+        else if (d <= 1.5f) addPx(gx, gy, LEAF_BODY, 0.22f);
+      }
+    return;
+  }
+  if (e == FIRE) {                         // 火：火球，後面拖著閃動的火焰尾巴
+    int n = (int)roundf(2 + r * 2.6f);
+    for (int k = n; k >= 1; k--) {
+      float f = k / (n + 1.0f);
+      disc(x - k * 0.8f, y + sinf(t * 27 + k * 1.7f) * 0.45f * f, fmaxf(0.25f, r * (1 - f) + 0.15f),
+           f > 0.5f ? FIRE_COOL : mix(FIRE_COOL, FIRE_MID, 0.5f), 0.85f * (1 - f) + 0.15f);
+    }
+    int R2 = (int)ceilf(r) + 1;
+    for (int dx = -R2; dx <= R2; dx++)
+      for (int dy = -R2; dy <= R2; dy++) {
+        int gx = cx + dx, gy = cy + dy;
+        float d = hypotf(gx - x, gy - y) / (r + 0.45f);
+        if (d <= 1) addPx(gx, gy, d < 0.45f ? FIRE_HOT : (d < 0.8f ? FIRE_MID : FIRE_COOL), 1);
+      }
+    return;
+  }
+  if (e == WATER || e == NONE) {           // 水：圓水滴，左上一點亮光；還沒有屬性的球：灰色的圓
+    C3 c = BALL_CORE[e], p = BALL_EDGE[e];
+    for (int dx = -R; dx <= R; dx++)
+      for (int dy = -R; dy <= R; dy++) {
+        int gx = cx + dx, gy = cy + dy;
+        float d = hypotf(gx - x, gy - y);
+        if (d <= r + 0.45f) addPx(gx, gy, d <= r * 0.55f ? c : p, 1);
+        else if (d <= r + 0.9f) addPx(gx, gy, p, 0.25f);
+      }
+    if (e == WATER && r > 0.6f) addPx((int)roundf(x - r * 0.5f), (int)roundf(y - r * 0.5f), WATER_SHINE, 0.9f);
+    return;
+  }
+  C3 c = BALL_CORE[e], p = BALL_EDGE[e];   // 土、金
+  if (r < 0.7f) addSoft(x, y, c, 1);
+  else
+    for (int dx = -R; dx <= R; dx++)
+      for (int dy = -R; dy <= R; dy++) {
+        int gx = cx + dx, gy = cy + dy;
+        float ax = fabsf(gx - x), ay = fabsf(gy - y), d, k, m;
+        if (e == EARTH) {                  // 土：方形石頭，表面有深淺斑點
+          d = fmaxf(ax, ay);
+          k = d <= r ? 1 : (d <= r + 0.6f ? 0.3f : 0);
+          m = d <= r * 0.45f ? 1 : 0;
+          if (k == 1 && ((dx * 7 + dy * 13) & 3) == 0) k = 0.45f;
+        } else {                           // 金：菱形
+          d = (ax + ay) * 0.8f;
+          k = d <= r ? 1 : (d <= r + 0.5f ? 0.35f : 0);
+          m = d <= r * 0.6f ? 1 : 0;
+        }
+        if (k > 0) addPx(gx, gy, mix(p, c, m), k);
+      }
   if (e == METAL && fmodf(t * 2, 1) < 0.16f) {   // 金：每半秒閃一次十字光
     int n = R + 2;
     for (int i = -n; i <= n; i++) {
@@ -167,29 +224,40 @@ void drawBall(float x, float y, float r, int e, float t) {
   }
 }
 
-void spawnSparks(int e, float x, float y, int s) {   // 球邊飛邊掉出來的小點（木、還沒有屬性的球沒有）
-  if (e == WOOD || e == NONE) return;
-  float n = e == METAL ? 0.2f + 0.08f * s : 0.25f + 0.12f * s, spread = ballRadius(s) * 1.2f;
-  int count = (int)n + (rnd() < n - (int)n ? 1 : 0);
-  for (int i = 0; i < SPARKS && count > 0; i++) {
-    Spark &q = sparks[i];
-    if (q.on) continue;
-    count--;
-    q = {x + (rnd() - 0.5f) * spread, y + (rnd() - 0.5f) * spread, 0, 0, 0, 0.7f, 0, e == EARTH ? BALL_CORE[EARTH] : BALL_EDGE[e], false, true};
-    if (e == FIRE) { q.vx = -2 - rnd() * 3; q.vy = -(3 + rnd() * 7); }                    // 火星往上飄
-    else if (e == EARTH) { q.vx = -3 - rnd() * 4; q.vy = -(2 + rnd() * 5); q.g = 30; }    // 碎石彈起再掉下
-    else if (e == METAL) { q.life = 0.3f + rnd() * 0.5f; q.tw = true; }                   // 原地閃的亮點
-    else { q.vx = -1 - rnd() * 2; q.vy = -rnd() * 3; q.g = 26; q.life = 0.8f; }           // 水滴往下掉
+void addSpark(float x, float y, float vx, float vy, float g, float life, C3 c, int kind) {
+  for (int i = 0; i < SPARKS; i++)
+    if (!sparks[i].on) { sparks[i] = {x, y, vx, vy, g, life, 0, c, kind, true}; return; }
+}
+
+void spawnSparks(int e, float x, float y, int s, float dt, float X) {   // 球邊飛邊冒出來的小點（X＝球在整條長螢幕上的位置，土用它算什麼時候落地）
+  if (e == NONE) return;
+  float r = ballRadius(s);
+  if (e == EARTH) {                        // 土：每次落地揚起一陣塵土
+    float ph = fabsf(sinf(X * 0.5f));
+    if (prevBounce >= 0 && ph < 0.12f && ph <= prevBounce && !landed) {
+      landed = true;
+      for (int i = 0; i < 5 + s; i++)
+        addSpark(x + (rnd() - 0.5f) * r, GROUND_Y - 0.2f, (rnd() - 0.5f) * 8, -(1.5f + rnd() * 4), 22, 0.45f + rnd() * 0.3f, rnd() < 0.5f ? DUST_LIGHT : DUST_DARK, P_DUST);
+    }
+    if (ph > 0.4f) landed = false;
+    prevBounce = ph;
+    return;
+  }
+  float rate = e == WOOD ? 4 : (e == FIRE ? 10 + s * 1.5f : (e == METAL ? 3 + s * 0.4f : 4 + s * 0.6f));   // 每秒幾顆
+  spawnAcc += rate * dt;
+  while (spawnAcc >= 1) {
+    spawnAcc -= 1;
+    if (e == WOOD) addSpark(x - 0.5f, y + 0.3f, -1 - rnd(), 0.9f + rnd() * 0.6f, 0, 1.3f, rnd() < 0.5f ? SPROUT_LEAF : SPROUT_TIP, P_LEAF);   // 小葉子慢慢飄下來
+    else if (e == FIRE) addSpark(x - r * 0.5f, y + (rnd() - 0.5f) * r, -2 - rnd() * 3, -(3 + rnd() * 4), 0, 0.45f + rnd() * 0.35f, FIRE_HOT, P_EMBER);   // 火星往上飄
+    else if (e == METAL) addSpark(x - 0.5f - rnd() * 2, y + (rnd() - 0.5f) * (r * 2 + 2), 0, 0, 0, 0.5f + rnd() * 0.4f, SLASH_C, P_STAR);   // 一閃一閃的十字星星
+    else addSpark(x - 0.3f + (rnd() - 0.5f) * r, y + r * 0.8f, -0.5f - rnd(), rnd() * 1.5f, 26, 1.2f, WATER_TOP, P_DROP);   // 水滴往下掉
   }
 }
 
 void burst(int e, float x, float y, int n, float dir) {   // 炸開一下：n 顆小點從 (x, y) 噴出去；dir 1＝往右噴、0＝往四面噴
-  for (int i = 0; i < SPARKS && n > 0; i++) {
-    Spark &q = sparks[i];
-    if (q.on) continue;
-    n--;
+  for (int i = 0; i < n; i++) {
     float a = rnd() * 6.2832f, v = 4 + rnd() * 7;
-    q = {x, y, cosf(a) * v + dir * 6, sinf(a) * v, 0, 0.3f + rnd() * 0.3f, 0, rnd() < 0.5f ? BALL_CORE[e] : BALL_EDGE[e], false, true};
+    addSpark(x, y, cosf(a) * v + dir * 6, sinf(a) * v, 0, 0.3f + rnd() * 0.3f, rnd() < 0.5f ? BALL_CORE[e] : BALL_EDGE[e], P_PLAIN);
   }
 }
 
@@ -234,12 +302,12 @@ bool drawMarks(float now) {                // 畫留在板子上的東西；回�
         addPx(m.x, GROUND_Y - j, top ? SPROUT_TIP : SPROUT_STEM, fade);
         if (j % 2 == 1 && !top) addPx(m.x + ((j >> 1) % 2 ? m.side : -m.side), GROUND_Y - j, SPROUT_LEAF, fade * 0.9f);
       }
-    } else if (m.e == FIRE) {              // 火：底部一排火焰，閃動著慢慢變矮
+    } else if (m.e == FIRE) {              // 火：底部一排火焰，底下黃、尖端紅，閃動著慢慢變矮
       float env = a < 0.15f ? a / 0.15f : left / (STAY_SEC - 0.15f);
       float h = m.h * env * (0.6f + 0.4f * sinf(now * 23 + m.x * 2.4f) * sinf(now * 13 + m.x * 1.3f));
       for (int j = 0; j < h; j++) {
         float u = j / m.h;
-        addPx(m.x, GROUND_Y - j, {255, 45 * (1 - u), 0}, fminf(1, h - j) * (1 - 0.45f * u));
+        addPx(m.x, GROUND_Y - j, {255, 160 * (1 - u) + 20 * u, 0}, fminf(1, h - j) * (1 - 0.35f * u));
       }
     } else if (m.e == EARTH) {             // 土：碎石掉下來堆在地上，最後沉下去
       float sink = left < 0.6f ? 1 - left / 0.6f : 0;
@@ -296,8 +364,25 @@ bool drawSparks(float dt) {
     q.x += q.vx * dt;
     q.y += q.vy * dt;
     float k = 1 - q.age / q.life;
-    if (q.tw && sinf(q.age * 40 + q.x * 3) < 0) k *= 0.25f;
-    addSoft(q.x, q.y, q.c, k);
+    if (q.kind == P_LEAF) {                // 小葉子：左右飄，落地就停住
+      q.x += sinf(q.age * 7 + q.y) * 0.03f;
+      if (q.y >= GROUND_Y) { q.y = GROUND_Y; q.vx = 0; q.vy = 0; }
+    }
+    if (q.kind == P_DROP && q.y >= GROUND_Y) {   // 水滴落地：濺起兩顆小水花
+      q.on = false;
+      for (int j = 0; j < 2; j++) addSpark(q.x, GROUND_Y - 0.1f, (j ? 1 : -1) * (1 + rnd()), -(2.5f + rnd() * 1.5f), 26, 0.3f, WATER_TOP, P_SPLASH);
+      continue;
+    }
+    if (q.kind == P_EMBER) addSoft(q.x, q.y, mix(FIRE_HOT, FIRE_COOL, q.age / q.life), k);   // 火星越飄越紅
+    else if (q.kind == P_STAR) {           // 十字星星：亮起來再暗下去
+      float tw = sinf(3.1416f * q.age / q.life);
+      int sx = (int)roundf(q.x), sy = (int)roundf(q.y);
+      addPx(sx, sy, q.c, tw);
+      addPx(sx - 1, sy, q.c, tw * 0.4f);
+      addPx(sx + 1, sy, q.c, tw * 0.4f);
+      addPx(sx, sy - 1, q.c, tw * 0.4f);
+      addPx(sx, sy + 1, q.c, tw * 0.4f);
+    } else addSoft(q.x, q.y, q.c, k);
   }
   return busy;
 }
@@ -462,7 +547,8 @@ void loop() {
         lastEntered = step;
         if (b.e < NONE && u - floorf(u) < 0.3f) burst(b.e, -0.5f, by, 5 + 5 * (1 + (was.e < NONE ? grow(was.e, b.e) : 0)), 1);
       }
-      spawnSparks(b.e, x, by, b.s);
+      if (!tracking) { spawnAcc = 0; prevBounce = -1; landed = false; }   // 球剛到附近：小點、落地重新算
+      spawnSparks(b.e, x, by, b.s, dt, X);
       int col = (int)roundf(x);
       if (!tracking || col < lastCol || col - lastCol > 4) lastCol = col - 1;   // 球剛到附近，或繞了一圈回來：從這一欄開始算
       for (int cc = lastCol + 1; cc <= col; cc++) addMark(cc, by, now, b.e, b.s);
