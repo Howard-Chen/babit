@@ -46,6 +46,36 @@ const alive = () => new Promise((resolve) => {
     if (!(await alive())) { say(false, "雲端模式的編譯站沒有啟動"); return; }
     browser = await puppeteer.launch({ headless: true });
 
+    // 從 LINE 點開（巴特 2026-12-24）：LINE 的規定是網址帶 openExternalBrowser=1 就改用手機的預設瀏覽器開。
+    // 在 LINE 裡打開、網址沒有帶的，工具頁自己加上去再開一次；#c=課堂代碼要跟著走。不是 LINE 就不動
+    {
+      const IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.19.0";
+      const AND = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP3A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 Line/14.19.0/IAB";
+      const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+      const visit = async (ua, tail) => {
+        const page = await (await browser.createBrowserContext()).newPage();
+        await page.setUserAgent(ua);
+        const navs = [];
+        page.on("request", (r) => { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) navs.push(r.url().slice(BASE.length)); });
+        await page.goto(BASE + tail, { waitUntil: "load" }).catch(() => {});
+        await sleep(1500);
+        const o = { navs, now: await page.evaluate(() => location.pathname + location.search), code: await page.evaluate(() => localStorage.getItem("babit.classCode")) };
+        await page.browserContext().close();
+        return o;
+      };
+      const hash = "/#c=" + encodeURIComponent(CODE);
+      for (const [name, ua] of [["iPhone", IOS], ["Android", AND]]) {
+        const v = await visit(ua, hash);
+        say(v.navs.length === 2 && v.navs[1].startsWith("/?openExternalBrowser=1") && v.code === CODE, `${name} 的 LINE：自動加上 openExternalBrowser=1 再開一次，只跳一次，課堂代碼還在（${v.navs.map((u) => u.split("#")[0]).join(" → ")}）`);
+      }
+      const q = await visit(IOS, "/?a=1" + hash.slice(1));
+      say(q.navs.length === 2 && q.navs[1].startsWith("/?a=1&openExternalBrowser=1"), "網址本來就有別的參數：接在後面");
+      const s0 = await visit(SAFARI, hash);
+      say(s0.navs.length === 1 && s0.now === "/", "Safari：不跳");
+      const s1 = await visit(SAFARI, "/?openExternalBrowser=1" + hash.slice(1));
+      say(s1.navs.length === 1 && s1.now === "/" && s1.code === CODE, "跳出來之後：參數從網址列拿掉（" + s1.now + "），課堂代碼照樣記住");
+    }
+
     // 開一個「學員」：各自的瀏覽器資料（context）。answers＝跳出輸入框（課堂代碼）時依序回答的內容，null＝按取消
     const open = async (url, answers = [], prepare = null) => {
       const ctx = await browser.createBrowserContext();
@@ -109,7 +139,7 @@ const alive = () => new Promise((resolve) => {
     await A.reload();
     await A.running();
     say(A.dialogs.length === 2, "代碼記在瀏覽器裡：重新整理不用再輸入");
-    say(JSON.stringify(await A.labels()) === JSON.stringify(["內建範例"]), "範例庫只有內建範例：" + (await A.labels()).join("、"));
+    say(JSON.stringify(await A.labels()) === JSON.stringify(["內建範例", "多人派對遊戲"]), "範例庫只有官方範例（內建範例、多人派對遊戲），沒有我的範例：" + (await A.labels()).join("、"));
     say(await A.page.evaluate(() => window.__bpArt.ws === null && window.__bpArt.retry === null), "沒有去連這台電腦的 Art-Net 橋");
 
     console.log("── 自己的範例存在瀏覽器：存、縮圖、重新整理還在；主機上沒有多出檔案");

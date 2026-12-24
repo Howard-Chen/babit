@@ -413,8 +413,15 @@ const throws = (fn, re) => { try { fn(); return false; } catch (e) { return re.t
         "進更新模式先算晶片的雜湊、讀改過的號碼，才開網路的工作（畫面、去置物櫃都用改過的那個）");
     say(/inline String bp_ota_url[\s\S]{0,400}xSemaphoreTake\(bp_ota_lock/.test(code), "去置物櫃的網址拿號碼時先拿鎖（序列埠那邊可能正在改號碼）");
     const pl = fn("inline bool bp_ota_pair_line(");
-    say(/bp_ota_pair_store\(/.test(pl) && /xSemaphoreTake\(bp_ota_lock/.test(pl) && /bp_ota_idle_from\s*=\s*millis\(\)/.test(pl),
-        "改號碼：先存進 NVS，成功才在鎖裡換掉現在用的號碼、兩分鐘重算");
+    say(/bp_ota_pair_store\(/.test(pl) && /xSemaphoreTake\(bp_ota_lock/.test(pl),
+        "改號碼：先存進 NVS，成功才在鎖裡換掉現在用的號碼");
+    // 更新模式不會自己離開（2026-12-24 巴特定：無線上傳比較好上，重開機才回到作品）：沒有兩分鐘的計時、沒有地方叫網路收工；
+    // 兩段式的更新程式一進來，燈板裡有作品就先把下次開機改回作品（不重開），所以拔電再插就回到遊戲
+    say(!/BP_OTA_IDLE_MS|bp_ota_idle_from/.test(code) && !/bp_ota_stop\s*=\s*true/.test(code),
+        "更新模式不會自己離開：沒有兩分鐘的計時，也沒有地方叫網路那邊收工");
+    const modeHead = mode.slice(0, loopAt);
+    say(/#ifdef BP_OTA_UPDATER[\s\S]*?bp_ota_app_ready\(\)[\s\S]{0,300}esp_ota_set_boot_partition\(bp_ota_app_part\(\)\)/.test(modeHead),
+        "兩段式的更新程式一進來：燈板裡有作品就先把下次開機改回作品（重開機就回到遊戲）");
     // 撞號偵測（2026-12-09，第三件）：更新程式問置物櫃有沒有新程式（meta）時多帶標頭 X-Babit-Chip＝晶片序號的雜湊
     const net = fn("static void bp_ota_net_task(");
     say(/api\.begin\(\*tls,\s*bp_ota_url\("\/meta"\)\)\)\s*\{\s*api\.addHeader\("X-Babit-Chip",\s*bp_ota_chip\);\s*code\s*=\s*api\.GET\(\)/.test(net),

@@ -14,6 +14,8 @@
 //   最低頻那一欄要長到接近滿格、最高頻那一欄幾乎不亮；停掉聲音半秒後要回到沒有麥克風時的畫面。
 // 用到 tilt.x()／tilt.y() 的範例（重力類）另外用 bp_tilt_set 指定「右邊往下」：畫面的亮度重心要偏右。
 //   只用 tilt.ready() 的不算（聖誕花圈、聖誕煙囪拿 IMU 偵測開門，畫面不跟著重力走）。
+// 檔頭有 `// @still` 的範例（拉霸機）：停著等人按按鈕才會動，不驗「放著也會動」，其他照驗。
+// `多人派對遊戲` 資料夾的範例：只有一片時在等大家加入，不驗按鈕。
 // 旋鈕：程式沒有讀旋鈕（knob.value()）的範例不驗「旋鈕有作用」，會印一行說明（2026-11-27 巴特的聖誕作品直接放進官方範例，不用旋鈕）。
 const fs = require("fs"), path = require("path");
 const { writePng } = require("./png.js");
@@ -109,7 +111,9 @@ function montage(rows) {                           // rows[r] = { n, shots: [N*N
 
     const litPct = Math.round(100 * counts.filter((c) => c > 0).length / counts.length);
     say(litPct >= 80, "大部分時間有畫面（有亮燈的格數佔 " + litPct + "%，最多亮 " + Math.max(...counts) + " 顆）");
-    say(changes >= 5, "畫面會動（一個循環內換了 " + changes + " 次畫面）");
+    const still = /^\/\/\s*@still\b/m.test(code);
+    if (still) console.log("    －   這個範例停著等人按按鈕（@still），不驗「放著也會動」");
+    else say(changes >= 5, "畫面會動（一個循環內換了 " + changes + " 次畫面）");
     say(peak >= 60, "亮度有到可見範圍（峰值 " + peak + "）");
     say(m._bp_warn() === 0, "沒有提醒（begin()、show() 都寫對了；提醒代碼 " + m._bp_warn() + "）");
 
@@ -192,7 +196,9 @@ function montage(rows) {                           // rows[r] = { n, shots: [N*N
       };
       const usesKnob = /\bknob\.value\s*\(/.test(code);
       if (!usesKnob) console.log("    －   這個範例沒有讀旋鈕（knob.value()），不驗「旋鈕有作用」");
-      for (const [knob, press, msg] of [[0.5, 1, "按鈕 1 有作用（按下後畫面跟沒按不一樣）"], [0.5, 2, "按鈕 2 有作用"],
+      const party = ex.category === "多人派對遊戲";     // 只有一片時在等大家加入，按一下沒反應是正常的
+      if (party) console.log("    －   多人派對遊戲：只有一片時在等人，不驗「按鈕有作用」");
+      for (const [knob, press, msg] of [...(party ? [] : [[0.5, 1, "按鈕 1 有作用（按下後畫面跟沒按不一樣）"], [0.5, 2, "按鈕 2 有作用"]]),
                                         ...(usesKnob ? [[0, 0, "旋鈕有作用（轉到最左跟中間的畫面不一樣）"]] : [])]) {
         const r = await works(knob, press);
         say(r !== null, msg + (r || ""));
@@ -200,7 +206,7 @@ function montage(rows) {                           // rows[r] = { n, shots: [N*N
       const slow = await run(0, 0, 5, false);
       let moves = 0;
       for (let f = 1; f < slow.length; f++) if (!slow[f].equals(slow[f - 1])) moves++;
-      say(moves >= 5, "旋鈕轉到最左畫面還在動（5 秒內換了 " + moves + " 次畫面）");
+      if (!still) say(moves >= 5, "旋鈕轉到最左畫面還在動（5 秒內換了 " + moves + " 次畫面）");
     }
 
     if (/\bDURATION\b/.test(code)) {                // 番茄鐘：1.0 秒按按鈕 1 → 清空、0.5 秒注到九分滿、20 秒漏完、閃三下、留一顆水滴

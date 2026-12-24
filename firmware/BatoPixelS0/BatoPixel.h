@@ -139,8 +139,15 @@ static const int HEIGHT = BP_H;   // 學員用：畫面高幾格
 // 16×16 燈板實測（2026-10-21）：第 0 顆在右上、一欄一欄往下（每欄方向相同，不是蛇行）→ 內容要逆時針轉 90° 才是正的。
 // 新燈板照 README「新燈板接線測試」用 walk.ino 看第 0 顆在哪、怎麼走，再設這三個旗標。
 // 可在 #include 前面用 #define 覆寫（接線測試用）。預覽也編得到這段：測試用 bp_led_index 核對（wrapper.cpp）。
+// 拿法：上面說的「正」是 USB 朝左拿。學員程式在 #include 前面寫 #define USB_DOWN＝USB（電池）朝下拿（巴特 2026-12-24 定的統一拿法）：
+// 送燈時多轉 270°，跟範例的 TURN = 270 同一個轉法，傾斜也跟著畫面轉（bp_hold_tilt_x／y）；網頁預覽一律畫正的。
+// 沒寫的程式照舊；自己用 px() 照 TURN 轉的範例不能再寫這一行（會轉兩次）。
 #ifndef BP_ROTATE
-#if BP_W == 16
+#if defined(USB_DOWN) && BP_W == 16
+#define BP_ROTATE      0    // 90＋270
+#elif defined(USB_DOWN)
+#define BP_ROTATE      270
+#elif BP_W == 16
 #define BP_ROTATE      90   // 送出前把內容逆時針轉幾度（0、90、180、270）
 #else
 #define BP_ROTATE      0
@@ -160,6 +167,14 @@ static inline int bp_index(int x, int y) {
   if (BP_SERPENTINE && (y & 1)) x = BP_W - 1 - x;
   return y * BP_W + x;                        // 旗標都是 0 時是恆等：逐行（row-major）
 }
+// 傾斜：把 USB 朝左拿時量到的（x 往右、y 往下）換成照現在拿法看的
+#ifdef USB_DOWN
+static inline float bp_hold_tilt_x(float x, float y) { (void)x; return y; }
+static inline float bp_hold_tilt_y(float x, float y) { (void)y; return -x; }
+#else
+static inline float bp_hold_tilt_x(float x, float y) { (void)y; return x; }
+static inline float bp_hold_tilt_y(float x, float y) { (void)x; return y; }
+#endif
 
 // ── 燈板接口：#define PORT B，沒寫＝A。PCB 上燈板 A／B＝GPIO2／3 ──────────────────
 // 第一、二版的板子還有 C 接口（GPIO4）；第三版（2026-11）拿掉了，那支腳改接按鈕 4。舊程式寫 PORT C 照樣編得過
@@ -1735,6 +1750,21 @@ static inline int bp_ota_reason_kind(int r) {
   return 0;
 }
 
+// 備用 DNS（2026-12-18）：場地的路由器 DNS 時好時壞、路由器又不能改時，燈板連上 Wi-Fi 也會「連不上雲端」（紅色左右輪流閃）。
+// 連上之後把公用 DNS（Google 8.8.8.8、Cloudflare 1.1.1.1）接在路由器給的後面：lwIP 問一個名稱時，前一台沒回答（問幾次逾時）或回錯誤
+// 才換下一台，而且下一格是空的就不換——所以要緊接著放、中間不能空。路由器正常時照樣只問路由器；擋外面 DNS 的場地也不受影響。
+// cur：現在 BP_OTA_DNS_SLOTS 格（lwIP 的 DNS_MAX_SERVERS）裡的 IPv4 位址（IPAddress 轉成的 uint32；0＝空的；IPv6 給非 0 的值），
+// pub：公用 DNS 的 n 個位址。回從第幾格開始放：前面路由器給的照留，碰到空格或我們放的（換了一組 Wi-Fi 還留著）就從那裡開始蓋。
+// 回 BP_OTA_DNS_SLOTS＝沒有位子（路由器給滿了）。編譯站那一側的備用 DNS 在 station/ota.js（withDnsFallback）
+#define BP_OTA_DNS_SLOTS 3
+static inline int bp_ota_dns_slot(const uint32_t* cur, const uint32_t* pub, int n) {
+  for (int i = 0; i < BP_OTA_DNS_SLOTS; i++) {
+    if (cur[i] == 0) return i;
+    for (int k = 0; k < n; k++) if (cur[i] == pub[k]) return i;
+  }
+  return BP_OTA_DNS_SLOTS;
+}
+
 // 算出來的 sha256（32 個位元組）跟置物櫃給的 16 進位字串比對（大小寫都可以）
 static inline bool bp_ota_hex_eq(const uint8_t dig[32], const char* hex) {
   static const char H[] = "0123456789abcdef";
@@ -1748,18 +1778,17 @@ static inline bool bp_ota_hex_eq(const uint8_t dig[32], const char* hex) {
   return hex[64] == 0;
 }
 
-// 要先連哪幾組：存好的裡面，附近掃得到的才連，訊號強的先（同一個名稱有好幾台基地台時取最強的）。order 寫存好的第幾組，回傳幾組
+// 要先連哪幾組：存好的裡面，附近掃得到的才連，照存的順序（2026-12-24 巴特定，原本是訊號強的先）。熱點存在場地的 Wi-Fi 前面、平常不開；
+// 場地的不行時老師開熱點、請大家重開燈板，就全部連熱點；關掉熱點，連在上面的斷線後重新掃描，自己回到場地的。
+// 只在進更新模式、斷線之後掃描，連著的時候不會自己換。order 寫存好的第幾組，回傳幾組。rssi 現在不拿來排（留著參數，掃描那邊不用改）
 static inline int bp_ota_pick(const BPOtaNet* nets, int n, const char* const* seen, const int* rssi, int m, int* order) {
-  int best[BP_OTA_MAX_NETS], k = 0;
+  (void)rssi;
+  int k = 0;
   if (n > BP_OTA_MAX_NETS) n = BP_OTA_MAX_NETS;
   for (int i = 0; i < n; i++) {
-    int b = -1000;
-    for (int j = 0; j < m; j++) if (strcmp(nets[i].ssid, seen[j]) == 0 && rssi[j] > b) b = rssi[j];
-    if (b == -1000) continue;
-    int at = k;
-    while (at > 0 && best[at - 1] < b) { best[at] = best[at - 1]; order[at] = order[at - 1]; at--; }
-    best[at] = b; order[at] = i;
-    k++;
+    bool near = false;
+    for (int j = 0; j < m && !near; j++) near = strcmp(nets[i].ssid, seen[j]) == 0;
+    if (near) order[k++] = i;
   }
   return k;
 }
@@ -2305,8 +2334,9 @@ inline void bp_tilt_poll() {
       if (sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) > 0.3f) bp_imu_live = true;
       if (bp_imu_live) {
         // 加速度計靜止時量到的是「向上」1g，重力是它的反方向
-        bp_tilt_x = -BP_TILT_X_SIGN * a[BP_TILT_X_AXIS];
-        bp_tilt_y = -BP_TILT_Y_SIGN * a[BP_TILT_Y_AXIS];
+        const float tx = -BP_TILT_X_SIGN * a[BP_TILT_X_AXIS], ty = -BP_TILT_Y_SIGN * a[BP_TILT_Y_AXIS];
+        bp_tilt_x = bp_hold_tilt_x(tx, ty);
+        bp_tilt_y = bp_hold_tilt_y(tx, ty);
       }
     }
   }
@@ -2580,16 +2610,15 @@ inline void bp_ota_app_jump() {
 #ifdef BP_OTA
 // ── 無線上傳（試做）：更新模式（板子）──────────────────────────────────────
 // 開機時按住按鈕 1 → 更新模式：連 Wi-Fi，用配對碼去置物櫃（BP_OTA_URL）問有沒有新程式，有就下載、寫進沒在用的那個程式槽、重開。
-// 兩分鐘內都沒有新程式就關掉 Wi-Fi、從 begin() 照常返回，跑原本的作品。約定（網址、燈號、NVS）在 docs/ota-mvp-contract.md。
+// 不會自己離開（2026-12-24 巴特定：無線上傳比較好上）：一直等到有新程式，或重新開機。約定（網址、燈號、NVS）在 docs/ota-mvp-contract.md。
 // 兩段式的更新程式（BP_OTA_UPDATER）：開機直接進來，不用按按鈕；下載的作品寫進 ota_0（從 factory 跑時核心的 Update 自己挑 ota_0）。
-// 兩分鐘沒有新程式：ota_0 有能開機的作品就切過去重開，沒有就一直留在更新模式（見 bp_ota_app_ready）。
+// 一進來就先把下次開機改回 ota_0 的作品（有能開機的作品才改，見 bp_ota_app_ready）：拔電再插就回到作品，不用等。
 // 分兩個工作：網路（連線、問、下載，會卡住好幾秒）在另一個工作裡跑；這裡（主程式）每 20 毫秒畫一格、讀序列埠，畫面才不會頓、
 // 老師從序列埠送 Wi-Fi 設定時也一直收得到。兩邊只靠下面幾個變數溝通。
 #ifndef BP_OTA_URL
 #error "bp_ota_config.h 要有一行 #define BP_OTA_URL \"https://…\"（置物櫃的網址，結尾不帶 /）"
 #endif
 #define BP_OTA_POLL_MS    3000            // 多久問一次 meta（約定）
-#define BP_OTA_IDLE_MS    120000          // 進更新模式後這麼久都沒有新程式就離開（約定：2 分鐘）
 #define BP_OTA_JOIN_MS    15000           // 連一組 Wi-Fi 最多等多久
 #define BP_OTA_HTTP_MS    8000            // 問置物櫃（meta、progress）最多等多久
 #define BP_OTA_READ_MS    15000           // 下載時多久沒收到東西就當成斷了
@@ -2604,9 +2633,9 @@ static_assert(WIFI_REASON_NO_AP_FOUND == 201 && WIFI_REASON_AUTH_FAIL == 202 && 
 // ── 兩個工作之間共用的狀態 ──
 static volatile int      bp_ota_state = BP_OTA_SCANNING;   // 狀態列現在顯示哪一種
 static volatile int      bp_ota_pct = 0;                   // 下載了幾 %
-static volatile bool     bp_ota_stop = false;              // 主程式 → 網路：收工（兩分鐘到了）
+static volatile bool     bp_ota_stop = false;              // 主程式 → 網路：收工（2026-12-24 起更新模式不會自己離開，沒有人設它）
 static volatile bool     bp_ota_reload = false;            // 主程式 → 網路：收到新的 Wi-Fi 設定，重新找、重新連
-static volatile bool     bp_ota_busy = false;              // 網路 → 主程式：正在下載（兩分鐘到了也不能走）
+static volatile bool     bp_ota_busy = false;              // 網路 → 主程式：正在下載
 static volatile bool     bp_ota_reboot = false;            // 網路 → 主程式：換好了，重開
 static volatile bool     bp_ota_ended = false;             // 網路 → 主程式：網路的工作結束了（Wi-Fi 已經關掉）
 // 寫 flash 跟送燈板資料互相排開（巴特 2026-12-09 拍到：無線上傳下載的那幾秒燈板整片亂閃）。寫 flash 時 CPU 會暫停幾毫秒，
@@ -2685,9 +2714,8 @@ inline bool bp_ota_pair_store(int v) {               // v 是 0–9999：存起�
 static char bp_ota_line[BP_OTA_LINE_MAX];
 static int  bp_ota_line_n = 0;
 static bool bp_ota_line_long = false;
-static volatile uint32_t bp_ota_idle_from = 0;     // 兩分鐘從什麼時候開始算（收到新的 Wi-Fi 設定、改了配對碼、下載失敗時重算）
 // 配對碼的指令（BPPAIR?、BPPAIR <4 位數>、BPPAIR-，見 bp_ota_pair_cmd）。回 true＝是配對碼的指令，reply 是要回的那一行。
-// 改號：先存進 NVS，成功才在鎖裡換掉現在用的號碼（畫面馬上換、網路那邊下一次問置物櫃就用新的），兩分鐘重算。
+// 改號：先存進 NVS，成功才在鎖裡換掉現在用的號碼（畫面馬上換、網路那邊下一次問置物櫃就用新的）。
 // 改成跟序號算的一樣＝恢復（刪掉 pair 鍵）
 inline bool bp_ota_pair_line(const char* line, char* reply, int cap) {
   char code[5] = "";
@@ -2701,7 +2729,6 @@ inline bool bp_ota_pair_line(const char* line, char* reply, int cap) {
     memcpy(bp_ota_code, reset ? bp_ota_auto : code, 5);
     bp_ota_custom = !reset;
     xSemaphoreGive(bp_ota_lock);
-    bp_ota_idle_from = millis();
   }
   bp_ota_pair_reply(bp_ota_code, bp_ota_custom, bp_ota_chip, reply, cap);
   return true;
@@ -2729,7 +2756,6 @@ inline void bp_ota_line_done() {
       bp_ota_net_n = n;
       xSemaphoreGive(bp_ota_lock);
       bp_ota_reload = true;
-      bp_ota_idle_from = millis();
     }
   }
   if (r) Serial.println(reply);                     // 別的字（r＝0）不理
@@ -2880,6 +2906,21 @@ inline bool bp_ota_download(const BPOtaMeta& meta, HTTPClient& api, NetworkClien
   return ok;
 }
 
+// 連上 Wi-Fi 之後：把公用 DNS 接在路由器給的 DNS 後面（備用 DNS，見 bp_ota_dns_slot）。每次連上都做：換一組 Wi-Fi，路由器給的會換掉
+inline void bp_ota_add_dns() {
+  static_assert(BP_OTA_DNS_SLOTS == CONFIG_LWIP_DNS_MAX_SERVERS, "lwIP 的 DNS 格數跟 BP_OTA_DNS_SLOTS 不一樣（ESP32 核心改版了？）");
+  const uint32_t pub[2] = { (uint32_t)IPAddress(8, 8, 8, 8), (uint32_t)IPAddress(1, 1, 1, 1) };
+  uint32_t cur[BP_OTA_DNS_SLOTS];
+  for (int i = 0; i < BP_OTA_DNS_SLOTS; i++) {
+    const IPAddress d = WiFi.STA.dnsIP(i);
+    cur[i] = d.type() == IPv6 ? 0xFFFFFFFFu : (uint32_t)d;   // IPv6 轉成 uint32 是 0，不能被當成空格
+  }
+  int slot = bp_ota_dns_slot(cur, pub, 2);
+  for (int k = 0; k < 2 && slot < BP_OTA_DNS_SLOTS; k++, slot++) WiFi.STA.dnsIP(slot, IPAddress(pub[k]));
+  if (Serial) Serial.printf("[ota] DNS：%s、%s、%s\n", WiFi.STA.dnsIP(0).toString().c_str(), WiFi.STA.dnsIP(1).toString().c_str(),
+                            WiFi.STA.dnsIP(2).toString().c_str());
+}
+
 // 連上一組 Wi-Fi：成功回 1；密碼不對回 -1；其他（找不到、逾時）回 0；收到新設定或要收工回 -2
 inline int bp_ota_join(const BPOtaNet& n) {
   WiFi.disconnect();
@@ -2900,10 +2941,10 @@ inline int bp_ota_join(const BPOtaNet& n) {
 static void bp_ota_net_task(void*) {
   WiFi.persistent(false);                 // 名稱密碼由我們自己存（bpwifi），核心不用再存一份
   // 關掉 Wi-Fi 省電（核心在 ESP32-S3 預設開著）：開著時每一來一回都要等基地台的下一次廣播，下載 1.2 MB 實機量到 71 秒（2026-12-07）。
-  // 更新模式最多兩分鐘、又是插著電，不用省。要在 mode() 之前設：核心在無線啟動時才套用
+  // 更新模式是插著電在等，不用省。要在 mode() 之前設：核心在無線啟動時才套用
   WiFi.setSleep(false);
   WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(false);           // 斷線由下面自己處理：重新掃描、照訊號挑
+  WiFi.setAutoReconnect(false);           // 斷線由下面自己處理：重新掃描、照存的順序挑
   const wifi_event_id_t ev = WiFi.onEvent(bp_ota_wifi_event, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   NetworkClientSecure* tls = new NetworkClientSecure();   // 問 meta、回報 progress 共用一條連線（keep-alive，不用每 3 秒重新握手）
   bp_ota_tls(tls);
@@ -2923,7 +2964,7 @@ static void bp_ota_net_task(void*) {
     bp_ota_reload = false;
     xSemaphoreGive(bp_ota_lock);
     if (n == 0) { bp_ota_state = BP_OTA_NO_WIFI; bp_ota_nap(1000); continue; }
-    // 2. 掃描，挑附近有的，訊號強的先
+    // 2. 掃描，挑附近有的，照存的順序
     bp_ota_state = BP_OTA_SCANNING;
     WiFi.disconnect();
     const int found = WiFi.scanNetworks();
@@ -2954,6 +2995,7 @@ static void bp_ota_net_task(void*) {
     if (again) continue;
     if (!joined) { WiFi.disconnect(); bp_ota_state = badPass ? BP_OTA_BAD_PASS : BP_OTA_NO_WIFI; bp_ota_nap(3000); continue; }
     if (Serial) Serial.printf("[ota] 連上 Wi-Fi「%s」\n", WiFi.SSID().c_str());
+    bp_ota_add_dns();                       // 路由器的 DNS 查不到置物櫃時，改問公用 DNS
     // 4. 每 3 秒問一次 meta
     reported = false;
     bool cloudOk = true;
@@ -2991,7 +3033,7 @@ static void bp_ota_net_task(void*) {
             bp_ota_pct = 100;
             for (int t = 0; t < 3 && !bp_ota_report(api, tls, BP_OTA_DONE, 100, bp_ota_diag); t++) vTaskDelay(pdMS_TO_TICKS(500));
             if (Serial) Serial.printf("[ota] 換好了（%s），重新開機\n", bp_ota_diag);
-            bp_ota_reboot = true;           // 主程式看到就重開；busy 不放，免得兩分鐘剛好到了先離開
+            bp_ota_reboot = true;           // 主程式看到就重開；busy 不放
             break;
           }
           if (meta.seq != failSeq) { failSeq = meta.seq; failTimes = 0; }
@@ -3002,7 +3044,6 @@ static void bp_ota_net_task(void*) {
           bp_ota_fail_until = millis() + 3000;
           bp_ota_state = BP_OTA_WAITING;
           bp_ota_busy = false;
-          bp_ota_idle_from = millis();      // 失敗後重新給兩分鐘，讓老師有時間再送一次
         }
       }
       const uint32_t used = millis() - t0;
@@ -3025,7 +3066,7 @@ static void bp_ota_net_task(void*) {
 #ifdef BP_OTA_UPDATER
 // 兩段式的更新程式：ota_0 裡有沒有能開機的作品。映像的開頭（含版本資訊）要讀得到；
 // 被標成壞的（INVALID）不算。被開機程式退回來的（狀態 ABORTED）照樣算能開機：作品一開機就確認自己（見「新程式什麼時候算換好」），
-// 只有剛換上去、開機的那零點幾秒內就重開（斷電、還沒進 setup() 就當掉）才會變成這樣；不能讓燈板從此卡在更新模式，兩分鐘後再試一次
+// 只有剛換上去、開機的那零點幾秒內就重開（斷電、還沒進 setup() 就當掉）才會變成這樣；不能讓燈板從此卡在更新模式，重新開機就再試一次
 inline const esp_partition_t* bp_ota_app_part() {
   return esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, NULL);
 }
@@ -3067,11 +3108,11 @@ inline void bp_ota_mode() {
   char note[40] = "";
   if (bp_ota_custom) snprintf(note, sizeof(note), "，改過的，原本是 %s", bp_ota_auto);
 #ifdef BP_OTA_UPDATER
-  if (Serial) Serial.printf("[ota] 更新程式：配對碼 %s（%02X:%02X:%02X:%02X:%02X:%02X%s）。兩分鐘內沒有新程式就切回作品（%s）\n",
+  if (Serial) Serial.printf("[ota] 更新程式：配對碼 %s（%02X:%02X:%02X:%02X:%02X:%02X%s）。一直等新程式，重新開機就回到作品（%s）\n",
                             bp_ota_code, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], note,
                             bp_ota_app_ready() ? "燈板裡有作品" : "燈板裡還沒有作品：會一直等");
 #else
-  if (Serial) Serial.printf("[ota] 更新模式：配對碼 %s（%02X:%02X:%02X:%02X:%02X:%02X%s）。兩分鐘內沒有新程式就照常跑原本的作品\n",
+  if (Serial) Serial.printf("[ota] 更新模式：配對碼 %s（%02X:%02X:%02X:%02X:%02X:%02X%s）。一直等新程式，重新開機就回到作品\n",
                             bp_ota_code, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], note);
 #endif
   bp_ota_lock = xSemaphoreCreateMutex();
@@ -3081,7 +3122,13 @@ inline void bp_ota_mode() {
   bp_bright = BP_OTA_DIM;
   bp_btn_down[0] = bp_btn_raw[0] = true;   // 放開按鈕 1 之後才算「按了一下」，作品不會一開始就收到一次 clicked()
   const uint32_t t0 = millis();
-  bp_ota_idle_from = t0;
+#ifdef BP_OTA_UPDATER
+  // 下次開機改回作品（不重開）：更新模式不會自己離開，拔電再插就回到遊戲。燈板裡沒有能開機的作品就留著，一直在更新模式
+  if (bp_ota_app_ready()) {
+    const esp_err_t e = esp_ota_set_boot_partition(bp_ota_app_part());
+    if (e != ESP_OK && Serial) Serial.printf("[ota] 改不回下次開機跑作品（%s）：重新開機還會進更新模式\n", esp_err_to_name(e));
+  }
+#endif
   if (!bp_ota_flash_mx) bp_ota_flash_mx = xSemaphoreCreateMutex();   // 要在網路的工作開始之前建好
   xTaskCreatePinnedToCore(bp_ota_net_task, "bp_ota", 16384, NULL, 1, NULL, 0);
   for (;;) {
@@ -3098,18 +3145,6 @@ inline void bp_ota_mode() {
       bp_ota_show();
       delay(300);
       ESP.restart();
-    }
-    if (!bp_ota_stop && !bp_ota_busy && millis() - bp_ota_idle_from >= BP_OTA_IDLE_MS) {
-#ifdef BP_OTA_UPDATER
-      if (!bp_ota_app_ready()) {        // 沒有作品可以切回去：一直留在更新模式，每兩分鐘重新算
-        bp_ota_idle_from = millis();
-        if (Serial) Serial.println("[ota] 燈板裡沒有能開機的作品，繼續等新程式");
-      } else
-#endif
-      {
-        bp_ota_stop = true;             // 網路那邊會把手上的事做完（最多等一次逾時）、關掉 Wi-Fi 再結束
-        if (Serial) Serial.println("[ota] 兩分鐘都沒有新程式，離開更新模式");
-      }
     }
     if (bp_ota_ended) break;
     delay(20);

@@ -17,7 +17,7 @@ const SITE = "https://site.example.test", SITE_URL = SITE + "/babit/online/";
 const GOOD = '// 測試\n#define PANEL 8\n#include "BatoPixel.h"\n\nvoid setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(seconds() * 4, 0, RED);\n  show();\n}\n';
 
 let bad = 0;
-const say = (ok, msg) => { if (!ok) bad++; console.log((ok ? "  ok   " : "  FAIL ") + msg); };
+const say = (ok, msg) => { if (!ok) { bad++; process.exitCode = 1; } console.log((ok ? "  ok   " : "  FAIL ") + msg); };
 
 function start(port, env) {
   const child = spawn(process.execPath, [path.join(__dirname, "server.js")],

@@ -25,8 +25,8 @@ const S = require("./state");
 const SDK = require("@anthropic-ai/sdk");
 const Anthropic = SDK.default || SDK;
 
-const MODEL = "claude-opus-5-5";                       // 巴特 2026-12-05 定
-const PRICE = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };   // US$／百萬 token（Opus 5.5，2026-11 的價目）
+const MODEL = "claude-sonnet-5-6";                     // 巴特 2026-12-24 定（原本是 Opus 5.5）：體驗課只是讓人體驗寫程式，要快一點、便宜一點
+const PRICE = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 };   // US$／百萬 token（Sonnet 5.6，2026-12 的價目）
 const PORT = Number(process.env.OBA_PORT) || 8950;
 const BIND = process.env.OBA_BIND || "0.0.0.0";
 const GUIDE_FILE = process.env.OBA_GUIDE || path.join(__dirname, "..", "..", "AGENTS.md");
@@ -49,8 +49,8 @@ const RULES = `你是「歐巴助教」，巴特電氣燈板課的 AI 助教。�
 每次都會給你：燈板尺寸、編輯區目前的程式、學員這次說的話（有時是編譯失敗的錯誤訊息）。學員的話是對「編輯區目前的程式」下的指令：在它上面改，保留學員沒提到的部分；學員說要重新做一個，才從頭寫。
 
 回覆是一個 JSON：
-- reply：給學員看的一到三句繁體中文。說你做了什麼、旋鈕和按鈕怎麼玩。不要貼程式，不要用專有名詞。
-- code：完整、可以直接編譯的程式（從開頭的註解一路到 loop 結束），照下面「babit 燈板程式說明」的規則寫，開頭的 #define PANEL 用給你的燈板尺寸。學員只是問問題、或要求跟燈板程式無關時，code 留空字串。
+- reply：給學員看的一到三句繁體中文。說你做了什麼、按鈕怎麼玩（按鈕連位置一起說，例如「按鈕 1（左下）」）。不要貼程式，不要用專有名詞。
+- code：完整、可以直接編譯的程式（從開頭的註解一路到 loop 結束），照下面「babit 燈板程式說明」的規則寫，開頭的 #define PANEL 用給你的燈板尺寸。方向和亮度學員沒說就照說明的預設：USB（電池）朝下、亮度調暗。學員只是問問題、或要求跟燈板程式無關時，code 留空字串。
 
 工具頁會自動把 code 放進編輯區並執行，學員不用複製貼上。說明裡講到存檔、存成範例、複製到工具頁的步驟，是給別的 AI 用的，你不用管。
 你只幫忙寫這塊燈板的程式；跟它無關的要求，在 reply 裡客氣地說你只能幫忙做燈板的效果。
@@ -150,6 +150,7 @@ async function chat(a) {
   const usd = cost(msg.usage);
   if (msg.stop_reason === "refusal") return { ok: false, error: "歐巴不能回答這個，換個說法試試看", usd };
   if (msg.stop_reason === "max_tokens") return { ok: false, error: "歐巴寫太長寫不完，把要求說得簡單一點再問一次", usd };
+  if (msg.stop_reason === "schema_enforcement_failed") return { ok: false, error: "歐巴的回答格式怪怪的，再問一次", usd };   // 內容不能用
   const texts = (msg.content || []).filter((c) => c.type === "text");
   let out = null;
   try { out = JSON.parse(texts.length ? texts[texts.length - 1].text : ""); } catch (_) {}
@@ -166,13 +167,13 @@ const server = http.createServer((req, res) => {
   req.on("data", (c) => { size += c.length; if (size > LIMIT.body) { req.destroy(); return; } chunks.push(c); });
   req.on("end", async () => {
     const st = session();
-    if (!st) { json(res, { ok: false, off: true, error: "歐巴助教現在沒有開（上課時老師才會打開），請找老師" }, 503); return; }
+    if (!st) { json(res, { ok: false, off: true, error: "歐巴現在沒有開（上課時老師才會打開），請找老師" }, 503); return; }
     const a = parseAsk(Buffer.concat(chunks).toString("utf8"));
     if (a.error) { json(res, { ok: false, error: a.error }, 400); return; }
     const who = clientOf(req);
     // 這堂課的額度用完了：不再問 Claude（工具其他功能照常）。同時在問的幾個人可能讓花費稍微超過上限一點
     if (S.overBudget(st, S.budgetFor(st, ENV_BUDGET))) {
-      json(res, { ok: false, budget: true, error: "這堂課歐巴助教的額度用完了，請找老師。寫程式、執行、上傳到燈板都照常可以用" });
+      json(res, { ok: false, budget: true, error: "這堂課歐巴的額度用完了，請找老師。寫程式、執行、上傳到燈板都照常可以用" });
       return;
     }
     if (busy.has(who)) { json(res, { ok: false, error: "歐巴還在想你上一個問題，等它回答完再問" }, 429); return; }

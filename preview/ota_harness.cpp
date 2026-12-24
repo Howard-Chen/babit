@@ -50,6 +50,9 @@ EMSCRIPTEN_KEEPALIVE double t_meta_size() { return (double)t_meta.size; }
 EMSCRIPTEN_KEEPALIVE const char* t_meta_sha() { return t_meta.sha256; }
 
 EMSCRIPTEN_KEEPALIVE int t_reason_kind(int r) { return bp_ota_reason_kind(r); }
+// 備用 DNS 從第幾格開始放：cur 是 BP_OTA_DNS_SLOTS 個 uint32、pub 是 n 個
+EMSCRIPTEN_KEEPALIVE int t_dns_slot(const uint32_t* cur, const uint32_t* pub, int n) { return bp_ota_dns_slot(cur, pub, n); }
+EMSCRIPTEN_KEEPALIVE int t_dns_slots() { return BP_OTA_DNS_SLOTS; }
 EMSCRIPTEN_KEEPALIVE int t_hex_eq(const uint8_t* dig, const char* hex) { return bp_ota_hex_eq(dig, hex) ? 1 : 0; }
 
 // 挑要連哪幾組：stored 是 n 個存好的名稱（每個 33 位元組），seen 是掃描到的 m 個名稱（每個 33 位元組）＋ rssi

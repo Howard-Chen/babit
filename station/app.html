@@ -7,6 +7,20 @@
 <!-- 雲端版在官網底下（https://bato.tw/babit/online/）：不給搜尋引擎收（離線版不會被搜尋，帶著也沒關係） -->
 <meta name="robots" content="noindex">
 <title>巴比特工具</title>
+<script>
+// 從 LINE 點開的（連結、QR code）自動跳到手機的預設瀏覽器（巴特 2026-12-24）：LINE 規定網址帶 openExternalBrowser=1 就用外面的瀏覽器開
+// （https://developers.line.biz/en/docs/line-login/using-line-url-scheme/#opening-url-in-external-browser）。
+// 放在最前面：這時候 #c=課堂代碼還在網址上，會跟著過去。已經帶了參數就不再跳（才不會一直重開）；跳出來之後把參數從網址列拿掉
+(function () {
+  var q = location.search, has = /[?&]openExternalBrowser=1/.test(q);
+  if (/\bLine\/\d/.test(navigator.userAgent)) {
+    if (!has) location.replace(location.pathname + (q ? q + "&" : "?") + "openExternalBrowser=1" + location.hash);
+  } else if (has) {
+    q = q.replace(/([?&])openExternalBrowser=1(&|$)/, function (_, a, b) { return b ? a : ""; });
+    history.replaceState(null, "", location.pathname + q + location.hash);
+  }
+})();
+</script>
 <style>
   * { box-sizing: border-box; }
   /* 復古儀器風：淺灰機身面板、象牙白方形鍵帽、琥珀／橘色指示鍵、黑色凹陷顯示窗；右側預覽區是深一階的淺灰面板。
@@ -77,16 +91,19 @@
   /* 記住輸入過的燈板（巴特 2026-12-14：手上好幾塊燈板，每次換都要重打配對碼）：標籤左邊貼一條窄的直條「×」忘掉這塊、
      右邊貼一條窄的直條「›」換下一塊（輪流）；三個連成一塊小標籤，不另外開畫面。標籤收起來（打開輸入框）時兩條跟著收 */
   #pairtag { display:inline-flex; align-items:stretch; border-radius:4px; overflow:hidden; }
-  #pairtag:has(> #pair[hidden]), #pairx[hidden], #pairnext[hidden] { display:none; }
+  #pairtag:has(> #pair[hidden]), #pairx[hidden], #pairnext[hidden], #pairall[hidden] { display:none; }
   #pairtag button { border-radius:0; }
   #pairtag button:active:not(:disabled) { transform:none; box-shadow:none; }
   #pairtag button:focus-visible { outline-offset:-2px; }
   #pairtag:has(> #pairx:not([hidden])) #pair { padding-left:7px; }
   #pairtag:has(> #pairnext:not([hidden])) #pair { padding-right:7px; }
-  #pairx, #pairnext { --face:#b3b0a5; --kl:transparent; --ke:transparent; box-shadow:none; width:14px; padding:0;
+  #pairx, #pairnext, #pairall { --face:#b3b0a5; --kl:transparent; --ke:transparent; box-shadow:none; width:14px; padding:0;
                       display:flex; align-items:center; justify-content:center; font:700 14px/1 sans-serif; color:#4a4943; }
   #pairx:hover { --face:#e3a59d; color:#7a1a12; }
   #pairnext:hover { --face:#a19e92; color:#1d1d1b; }
+  /* 一次上傳全部（巴特 2026-12-24，老師用）：箭頭右邊再貼一條「»」，記了兩塊以上才出現 */
+  #pairall { border-left:1px solid rgba(0,0,0,.18); }
+  #pairall:hover:not(:disabled) { --face:#a19e92; color:#1d1d1b; }
   /* 狀態標籤（2026-12-06 巴特定）：一顆小標籤，同一時間只顯示一種，每種有圖示；只有「上傳完成」是綠色。
      位置（巴特 2026-12-08）：動作列下面那一行的最左邊，就是原本寫「✓ 執行中」的地方，取代那一句（原本放在動作列最右邊）。
      細節（韌體大小、各段秒數）放在 #fwstat／#otastat，滑鼠移上去看得到 */
@@ -202,7 +219,8 @@
   .tabs .tab:active:not(:disabled) { transform:none; box-shadow:none; }
   .tabs .tab.on { font-weight:700; z-index:1; margin-bottom:-2px; padding-bottom:11px; }   /* 往下多蓋 2px：蓋住面板自己的邊，看起來是同一塊 */
   #tabcode.on { --tabc:var(--window); color:var(--window-ink); }
-  #taboba.on { --tabc:var(--panel2); color:var(--ink); }
+  #taboba.on, #tabview.on { --tabc:var(--panel2); color:var(--ink); }
+  .tabs .tab[hidden] { display:none; }
   .tabs .tab.on::after, .tabs .tab.on:not(:first-child)::before { content:""; position:absolute; bottom:2px; width:10px; height:10px; pointer-events:none; }
   .tabs .tab.on::after { right:-10px; background:radial-gradient(circle at 100% 0, transparent 9.5px, var(--tabc) 10px); }
   .tabs .tab.on:not(:first-child)::before { left:-10px; background:radial-gradient(circle at 0 0, transparent 9.5px, var(--tabc) 10px); }
@@ -235,6 +253,7 @@
   canvas#m { background:var(--window); border-radius:6px;
              box-shadow:0 0 0 2px #1b1c1b, 0 0 0 5px #b8b5ab, 0 0 0 6px #87847a; }
   .hud { font-size:12px; color:var(--ink2); }
+  #veil { display:none; }        /* 換程式時蓋住舊畫面（只有手機，見 veilOn） */
   /* 燈條預覽（程式開頭寫 #define STRIP 幾顆＝另一個接口接了一條燈條）：特定檔期才用，所以預設收著，
      只留一顆小小的收合鈕；點開才在燈板預覽下面畫一排燈。程式有用燈條但收著時，鈕的外框變琥珀色提示。
      除錯模式（零件檢查沒有燈條）整塊收起來，畫面留給文字視窗 */
@@ -250,7 +269,7 @@
   #stripcv[hidden], #stripnote[hidden] { display:none; }
   #stripnote { font-size:12px; color:var(--ink2); line-height:1.5; }
   /* 板子上的旋鈕與四顆按鈕（預覽沒有硬體，在這裡操作）：滑桿＝knob.value()，按住＝pressed()，按一下＝clicked()。
-     按鈕排成兩排，跟板子一樣：1、2 在上緣，3、4 在下緣。最右邊是蜂鳴器現在的頻率（預覽用電腦的喇叭發聲） */
+     按鈕排成兩排，位置跟板子一樣（看程式寫的拿法，見 placeButtons）：USB 朝下時左邊由上到下 2、1，右邊由上到下 4、3。最右邊是蜂鳴器現在的頻率（預覽用電腦的喇叭發聲） */
   .inputs { display:flex; align-items:center; gap:12px; font-size:12px; color:var(--ink2); }
   .inputs[hidden] { display:none; }       /* 除錯模式接著板子時收起來：這一排只管預覽，板子要按板子上的按鈕 */
   .inputs label { display:flex; align-items:center; gap:6px; }
@@ -258,6 +277,12 @@
   .inputs #knobv { min-width:3.2em; }
   .inputs .mini { touch-action:none; user-select:none; padding:5px 12px; }
   .inputs .btns { display:grid; grid-template-columns:auto auto; gap:7px 8px; }
+  /* 選 8×8（body.p8）：那塊燈板只有四顆按鈕和蜂鳴器，旋鈕、麥克風、測試音、傾斜、燈條都不顯示（巴特 2026-12-24） */
+  body.p8 .inputs label, body.p8 .audiorow, body.p8 .meter, body.p8 #striptoggle, body.p8 #stripcv, body.p8 #stripnote { display:none; }
+  /* 按鈕一直在按：手機長按時不要選到字、不要跳選單（Safari 只認 -webkit- 開頭的） */
+  button, .right { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  button { touch-action:manipulation; }
+  .right .serial { -webkit-user-select:text; user-select:text; }
   /* 蜂鳴器：顯示現在的頻率，按一下靜音（預覽的聲音是電腦喇叭發的） */
   .inputs #buzzhud { min-width:7.4em; white-space:nowrap; padding:5px 8px; font-variant-numeric:tabular-nums; text-align:left; }
   .inputs #buzzhud.muted { opacity:.7; }
@@ -328,6 +353,7 @@
                       box-sizing:border-box; padding:8px; font-size:12px; line-height:1.4; color:#c9c4b4; }
   /* 標題一行，太長的用「…」收尾（完整的標題和說明在滑鼠提示） */
   .card .cname { font-size:13px; color:var(--ink); margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .card .cname.long { font-size:12px; letter-spacing:-.2px; }      /* 名稱長一點的（「竹筍冒出來[32人]」）縮小一點，才放得下 */
   .gempty { font-size:12px; color:var(--ink2); padding:6px 2px; }
   #artbri { accent-color:var(--orange); }
   /* 燈板尺寸：兩顆並排的鍵，選中的那顆壓下（放在原本「⚙ 硬體設定」的位置） */
@@ -338,10 +364,12 @@
   #warn { background:#efe0b0; border:1px solid #a8780c; color:#4a3300; border-radius:4px;
           padding:8px 12px; font-size:13px; line-height:1.5; white-space:pre-line; }
   #logwrap[hidden], #warn[hidden] { display:none; }
-  /* 範例分組（巴特 2026-12-08）：只分「內建範例」「我的範例」兩組，不照資料夾分基本／感測器／聖誕。同一列橫向捲動，每組上面一行名稱，組與組之間一條細線 */
+  /* 範例分組（巴特 2026-12-08）：只分「內建範例」「我的範例」，不照資料夾分基本／感測器／聖誕；2026-12-24 中間加一塊「多人派對遊戲」（資料夾 5_多人派對遊戲）。同一列橫向捲動，每組上面一行名稱，組與組之間一條細線 */
   .group { flex:0 0 auto; display:flex; flex-direction:column; gap:6px; }
   .group + .group { border-left:1px solid var(--key-line); padding-left:10px; }
   .glabel { font-size:11px; color:var(--ink2); }
+  /* 可以摺疊的那一塊（多人派對遊戲）：名稱是按鈕，手機才摺得起來（見最下面的 @media）；電腦版看起來跟別組的名稱一樣、一直攤開 */
+  .gfold { all:unset; font-size:11px; color:var(--ink2); }
   .gcards { display:grid; grid-auto-flow:column; grid-template-rows:repeat(2, auto); gap:10px; justify-content:start; }   /* 兩排：由上而下、再往右 */
   /* 標題列；範例標題列：右邊放「匯入 zip」「除錯模式」 */
   .top { display:flex; align-items:center; justify-content:space-between; gap:12px; }
@@ -431,7 +459,9 @@
   }
 
   /* ── 手機直式（寬度不到 720）：分成兩頁（巴特 2026-12-06 定）──────────────────────
-     第 1 頁範例列表（標題、尺寸、範例卡片）→ 點一個範例進到第 2 頁編輯頁（‹ 範例／作品名稱／存檔 → 燈板預覽 → 動作列 → 程式／歐巴助教）。
+     第 1 頁範例列表（標題、尺寸、範例卡片）→ 點一個範例進到第 2 頁編輯頁：最上面一排（‹ 範例／作品名稱／存檔），
+     下面三個分頁「預覽｜歐巴助教｜程式」，一次只看一個、剛好一個螢幕高，不用上下滑（巴特 2026-12-24）。哪一個分頁由 body 的 mt-view／mt-oba／mt-code 決定（setTab）。
+     高度用 svh＝網址列出現時看得到的高度，內容不會被網址列蓋住；歐巴助教的對話框下面另外多留一塊空白。
      左欄（.left）拆開，裡面每一塊照 order 排；哪一頁由 body 的 mpage-list／mpage-edit 決定（工具頁的程式切換） */
   @media (max-width:719px) {
     body { display:flex; flex-direction:column; gap:10px; height:auto; min-height:100vh; padding:10px; }
@@ -449,27 +479,47 @@
     .mtop .workbar { flex:1; justify-content:flex-end; padding:0; }
     #workname { max-width:none; flex:0 1 auto; }
     #addpanel { order:2; }
-    .right { order:3; }
-    #actions { order:4; }
-    .msgs { order:5; }
-    #warn { order:6; }
-    #logwrap { order:7; }
-    .tabhead { order:8; min-height:0; margin-bottom:-10px; }
-    #codepanel, .obapanel { order:9; }
-    #code { flex:none; height:55vh; font-size:13px; padding:10px; }
-    .obapanel { flex:none; height:62vh; }
+    .tabhead { order:3; min-height:0; margin-bottom:-10px; }
+    #codepanel, .obapanel, .right { order:4; }
+    #actions { order:5; }
+    .msgs { order:6; }
+    #warn { order:7; }
+    #logwrap { order:8; }
+    .tabs { flex:1; }
+    .tabs .tab { flex:1; padding-left:6px; padding-right:6px; white-space:nowrap; }
+    #tabview { order:1; } #taboba { order:2; } #tabcode { order:3; }
+    .tabs #taboba { flex:1.6; }            /* 「AI 歐巴助教」字比較多 */
+    /* 選中的分頁兩邊往外的小圓角：排在最左邊的「預覽」不要左邊那個、最右邊的「程式」不要右邊那個 */
+    #tabview.on::before, #tabcode.on::after { display:none; }
+    #tabcode.on::before { content:""; position:absolute; bottom:2px; left:-10px; width:10px; height:10px; pointer-events:none;
+                          background:radial-gradient(circle at 0 0, transparent 9.5px, var(--tabc) 10px); }
+    body.mpage-edit { height:100vh; height:100svh; min-height:0; padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
+    body.mpage-edit.mt-view { height:auto; min-height:100vh; min-height:100svh; }        /* 很矮的手機、打開麥克風儀表時放不下：這一頁可以往下滑 */
+    body.mpage-edit.mt-oba { padding-bottom:calc(84px + env(safe-area-inset-bottom)); }  /* 對話框不要貼在螢幕最下面 */
+    body.mpage-edit:not(.mt-view) .right { display:none; }
+    body.mpage-edit.mt-oba #actions, body.mpage-edit.mt-oba .msgs, body.mpage-edit.mt-oba #warn, body.mpage-edit.mt-oba #logwrap { display:none; }
+    #code { flex:1; height:auto; min-height:120px; font-size:13px; padding:10px; }
+    .obapanel, .tabhead:has(.tabs:not([hidden])) ~ .obapanel { border-top-left-radius:4px; }
+    .tabhead:has(.tabs:not([hidden])) ~ #codepanel #code { border-top-left-radius:4px; border-top-right-radius:0; }
     #obamsg { font-size:16px; }
     #addpanel input { width:100%; }
     #log { max-height:140px; }
-    /* 預覽區：燈板在左、旋鈕按鈕麥克風在右（模擬圖 v4）；燈條、除錯模式的文字視窗佔整排 */
-    .right { display:grid; grid-template-columns:minmax(0, 46%) minmax(0, 1fr); align-items:start; gap:10px;
-             padding:10px; border-radius:6px; box-shadow:0 0 0 1px #b1afa6; }
+    /* 預覽分頁：燈板在左，聲音、麥克風、傾斜在右；按鈕和旋鈕在它們下面、佔整排（巴特 2026-12-24：試玩時好按）。
+       .inputs 用 display:contents 拆開，裡面的旋鈕、按鈕、聲音各自排進格子；燈條、除錯模式的文字視窗佔整排 */
+    .right { display:grid; grid-template-columns:max(130px, min(48%, calc(100svh - 440px))) minmax(0, 1fr); grid-template-rows:auto 1fr; align-items:start; gap:10px;
+             padding:12px 10px; border-radius:0 4px 4px 4px; box-shadow:none; }      /* 燈板的大小也看螢幕多高，整頁才放得下 */
     .right canvas#m { grid-column:1; grid-row:1 / span 2; width:100%; height:auto; }
-    .right .inputs { grid-column:2; grid-row:1; flex-direction:column; align-items:stretch; gap:8px; }
-    .right .inputs label { flex-wrap:wrap; }
-    .right .inputs input[type=range] { width:100%; }
-    .right .inputs .btns { grid-template-columns:1fr 1fr; }
-    .right .inputs #buzzhud { min-width:0; }
+    #veil:not([hidden]) { display:flex; align-items:center; justify-content:center; grid-column:1; grid-row:1 / span 2; align-self:start; aspect-ratio:1; z-index:1;
+                          background:var(--window); color:var(--window-ink); font-size:14px; border-radius:6px; }
+    .right .inputs:not([hidden]) { display:contents; }
+    .right .inputs #buzzhud { grid-column:2; grid-row:1; min-width:0; }
+    .right .inputs .btns { grid-column:1 / -1; grid-row:3; grid-template-columns:1fr 1fr; gap:10px 14px; font-size:12px; }
+    .right .inputs .btns .mini { min-height:52px; font-size:16px; -webkit-user-select:none; -webkit-touch-callout:none; }
+    /* 8×8：右邊只剩「聲音」和時間，燈板預覽放大 */
+    body.p8 .right { grid-template-columns:max(150px, min(66%, calc(100svh - 370px))) minmax(0, 1fr); }
+    body.p8 .right .hud { grid-column:2; grid-row:2; }
+    .right .inputs label { grid-column:1 / -1; grid-row:4; font-size:13px; color:var(--ink2); }
+    .right .inputs input[type=range] { flex:1; width:auto; min-width:0; }
     .right .audiorow { grid-column:2; grid-row:2; width:auto; padding:0; border-top:0; justify-content:flex-start; flex-wrap:wrap; gap:8px; }
     #tilt { display:inline-block; }
     #tilt[hidden] { display:none; }
@@ -479,6 +529,11 @@
     .right.dbg #serialout { height:40vh; }
     /* 範例列表：一頁往下捲，每組三張一排 */
     .cards { flex-direction:column; overflow:visible; gap:12px; }
+    /* 多人派對遊戲：手機預設摺起來，點名稱打開 */
+    .gfold { display:flex; align-items:center; gap:8px; padding:10px 12px; border-radius:6px; background:var(--key); color:var(--ink); font-size:14px; font-weight:700; box-shadow:0 0 0 1px var(--key-line), 0 3px 0 var(--key-edge); }
+    .gfold::before { content:"▸"; } .group.open > .gfold::before { content:"▾"; }
+    .gfold::after { content:attr(data-n) " 個"; margin-left:auto; font-size:12px; font-weight:400; color:var(--ink2); }
+    .group.fold:not(.open) > .gcards { display:none; }
     .group + .group { border-left:0; padding-left:0; border-top:1px solid var(--key-line); padding-top:10px; }
     .gcards { grid-auto-flow:row; grid-template-rows:none; grid-template-columns:repeat(3, minmax(0, 1fr)); }
     .cardw, .card { width:100%; }
@@ -501,9 +556,10 @@
   <div class="listhead" id="listhead"><span>燈板</span></div>
   <div class="mtop" id="mtop"><button id="back" class="mini" type="button" title="回到範例列表">‹ 範例</button></div>
   <div class="tabhead" id="tabhead">
-    <div class="tabs" id="tabs" role="tablist" aria-label="程式或歐巴助教" hidden>
+    <div class="tabs" id="tabs" role="tablist" aria-label="程式或 AI 歐巴助教" hidden>
       <button id="tabcode" class="tab on" type="button" role="tab" aria-selected="true">程式</button>
-      <button id="taboba" class="tab" type="button" role="tab" aria-selected="false">🤖 歐巴助教</button>
+      <button id="taboba" class="tab" type="button" role="tab" aria-selected="false">🤖 AI 歐巴助教</button>
+      <button id="tabview" class="tab" type="button" role="tab" aria-selected="false" hidden>預覽</button>
     </div>
     <div class="workbar" id="workbar">
       <button id="aiguide" class="mini" type="button" title="把寫程式的規則與範例複製起來，貼給你的 AI">📋 複製給 AI 的說明</button>
@@ -543,7 +599,7 @@
       <button id="sz16" class="mini" type="button" title="16×16 燈板的範例">16×16</button>
     </span>
     <button id="flash" type="button" title="用 USB 線把程式上傳到燈板（要用電腦上的 Chrome 或 Edge）">🔌 USB 上傳</button>
-    <span id="otabox" hidden><button id="ota" type="button" hidden title="不用接線：程式送到雲端，燈板自己來拿">📡 無線上傳</button><span id="pairtag"><button id="pairx" type="button" hidden aria-label="忘掉這塊燈板的配對碼">×</button><button id="pair" class="mini" type="button" hidden title="燈板更新模式時上面顯示的 4 位數字；點一下可以改、加一塊"></button><button id="pairnext" type="button" hidden title="換下一塊輸入過的燈板（輪流）" aria-label="換下一塊燈板">›</button></span><span id="pairbox" hidden>
+    <span id="otabox" hidden><button id="ota" type="button" hidden title="不用接線：程式送到雲端，燈板自己來拿">📡 無線上傳</button><span id="pairtag"><button id="pairx" type="button" hidden aria-label="忘掉這塊燈板的配對碼">×</button><button id="pair" class="mini" type="button" hidden title="燈板更新模式時上面顯示的 4 位數字；點一下可以改、加一塊"></button><button id="pairnext" type="button" hidden title="換下一塊輸入過的燈板（輪流）" aria-label="換下一塊燈板">›</button><button id="pairall" type="button" hidden aria-label="一次上傳到記住的全部燈板">»</button></span><span id="pairbox" hidden>
       <input id="pairin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="4 位數" aria-label="燈板上的 4 位數">
       <button id="pairok" class="mini" type="button">確定</button>
       <button id="paircancel" class="mini" type="button">取消</button>
@@ -558,7 +614,8 @@
     <div class="wfhead"><b id="wifititle">📶 Wi-Fi 設定</b><button id="wificlose" class="mini" type="button">關閉</button></div>
     <div class="wfbody">
       <p class="wfnote">燈板要先進更新模式：按住按鈕 1，把 USB 線拔掉再插上，燈板出現 4 位數。<br>
-        最多 10 組，存在燈板裡跟作品不同的地方：換程式、上傳範例都不會不見。家裡的 Wi-Fi 也可以寫進去。</p>
+        最多 10 組，存在燈板裡跟作品不同的地方：換程式、上傳範例都不會不見。家裡的 Wi-Fi 也可以寫進去。<br>
+        附近有好幾組時照順序連，排在前面的先連；新加的排在最後，要換順序就先「全部清掉」再照順序寫。</p>
       <div id="wifirows"></div>
       <div class="wfbar"><button id="wifiadd" class="mini" type="button">＋ 加一組</button><span class="wfgap"></span><button id="wifiwrite" type="button">寫進燈板</button></div>
       <div id="wifimsg" role="status" aria-live="polite"></div>
@@ -590,6 +647,7 @@
 </div>
 <div class="right">
   <canvas id="m" width="480" height="480"></canvas>
+  <div id="veil" hidden>換上新的程式…</div>
   <div class="serial" id="serialwrap" hidden>
     <div class="srow">
       <span id="serialstat"></span>
@@ -599,7 +657,7 @@
     <div id="checkpanel" hidden></div>
     <pre id="serialout"></pre>
   </div>
-  <div class="inputs" id="inputs" title="板子上的旋鈕與四顆按鈕：程式用 knob.value()、button1–button4 讀（按鈕 1、2 在板子上緣，3、4 在下緣）">
+  <div class="inputs" id="inputs" title="板子上的旋鈕與四顆按鈕：程式用 knob.value()、button1–button4 讀（按鈕的位置跟板子一樣；8×8 是 USB 朝下拿的時候）">
     <label>旋鈕 <input type="range" id="knob" min="0" max="100" value="50"><span id="knobv">50%</span></label>
     <span class="btns">
       <button id="btn1" class="mini" type="button">按鈕 1</button>
@@ -704,8 +762,9 @@ function moveKey(from, to) {
   } catch (_) { /* 瀏覽器不給存取就算了 */ }
 }
 const SIZE_KEY = "babit.size";
-let size = 16;
-try { if (localStorage.getItem(SIZE_KEY) === "8") size = 8; } catch (_) { /* 瀏覽器不給存取就用 16×16 */ }
+// 預設的尺寸：手機 8×8（體驗會用的燈板，巴特 2026-12-24）、電腦 16×16；自己選過就照選過的
+let size = matchMedia("(max-width: 719px)").matches ? 8 : 16;
+try { const v = localStorage.getItem(SIZE_KEY); if (v === "8" || v === "16") size = Number(v); } catch (_) { /* 瀏覽器不給存取就用預設的 */ }
 
 // ── 狀態標籤 ──────────────────────────────────────────────────────────
 // 動作列最右邊的一顆小標籤（PRD「狀態標籤」，2026-12-06 巴特定）：預覽與韌體的編譯、USB 上傳、無線上傳都寫到這一顆，
@@ -866,6 +925,7 @@ const STUCK = {
 };
 function stopPreview(e) {
   state.mod = null;
+  veilOff();
   const msg = String((e && e.message) || e);
   const key = Object.keys(STUCK).find((k) => msg.includes(k));
   statusEl.textContent = "✗ 預覽停止";
@@ -918,6 +978,8 @@ async function useMic() {
   if (au.kind === "mic") { disconnectSrc(); meter.classList.remove("on"); return; }
   try {
     const ac = await ensureCtx();
+    au.usedMic = true;                    // 開過麥克風之後，蜂鳴器不再把 audioSession 改回 playback（會收不到音）
+    audioSessionFor("play-and-record");
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
     });
@@ -1102,6 +1164,16 @@ knobEl.addEventListener("input", () => { knobV.textContent = knobEl.value + "%";
   b.addEventListener("click", (e) => { if (e.detail === 0) input.latch[i] = true; });   // 用鍵盤按（Tab 到按鈕、按空白鍵）
 });
 window.__bpInput = input;   // 測試用
+document.getElementById("inputs").addEventListener("contextmenu", (e) => e.preventDefault());   // Android 長按按鈕不要跳選單
+// 按鈕照板子上的位置排，看正在執行的程式是哪一種拿法：#define USB_DOWN＝USB 朝下；範例自己轉的看 TURN（USB 朝左 0、上 90、右 180、下 270）；
+// 都沒寫：8×8 一律 USB 朝下（巴特 2026-12-24 統一），16×16 照原本的 USB 朝左。每一種由左上、右上、左下、右下各是第幾顆
+const BTN_SPOTS = [[1, 2, 3, 4], [3, 1, 4, 2], [4, 3, 2, 1], [2, 4, 1, 3]];
+function placeButtons(n, code = "") {
+  const t = code.match(/^[ \t]*const[ \t]+int[ \t]+TURN[ \t]*=[ \t]*(-?\d+)/m);
+  const q = /^[ \t]*#[ \t]*define[ \t]+USB_DOWN\b/m.test(code) ? 3 : t ? ((Number(t[1]) % 360 + 360) % 360) / 90 | 0 : n === 8 ? 3 : 0;
+  BTN_SPOTS[q].forEach((b, i) => { document.getElementById("btn" + b).style.order = i + 1; });
+}
+placeButtons(size);
 
 // ── 蜂鳴器（預覽沒有硬體，用電腦的喇叭發聲）───────────────────────────
 // 程式叫蜂鳴器響的頻率每格讀一次（bp_buzzer_hz）：方波、音量開很小（板子上那顆也不大聲），畫面上同時顯示頻率。
@@ -1120,6 +1192,32 @@ const buzz = { hz: 0, out: 0, level: 1, outGain: 0, ac: null, osc: null, gain: n
 try { buzz.muted = localStorage.getItem(BUZZ_MUTE_KEY) === "1"; } catch (_) { /* 瀏覽器不給存：每次開頁都是有聲音 */ }
 const buzzHud = document.getElementById("buzzhud");
 for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { buzz.gestured = true; }, { capture: true });
+function buzzerOpen() {
+  if (buzz.ac) return;
+  buzz.ac = new (window.AudioContext || window.webkitAudioContext)();
+  buzz.osc = buzz.ac.createOscillator();
+  buzz.osc.type = "square";
+  buzz.gain = buzz.ac.createGain();
+  buzz.gain.gain.value = 0;
+  buzz.osc.connect(buzz.gain);
+  buzz.gain.connect(buzz.ac.destination);
+  buzz.osc.start();
+}
+// iPhone 只准在手指放開、點到、按鍵盤的那一刻把聲音打開，程式要它響的時候（每一格畫面更新）才開會被擋掉，手機上就一直沒聲音
+// （巴特 2026-12-24 回報）。所以每次點畫面都先把喇叭準備好（音量 0）；接電話、切到別的 App 被系統停掉的，再點一下也會回來
+function buzzerUnlock() {
+  if (buzz.broken) return;
+  try {
+    buzzerOpen();
+    if (buzz.ac.state !== "running") buzz.ac.resume().catch(() => {});
+  } catch (_) { buzz.broken = true; }
+}
+for (const ev of ["touchend", "click", "keydown"]) addEventListener(ev, (e) => { if (e.isTrusted) buzzerUnlock(); }, { capture: true });   // 真的有人點才算
+// iPhone 側邊的靜音開關打開時，網頁的聲音要說明是「播放」才會響；開著 playback 不能收音，用麥克風時改成 play-and-record。
+// 別的瀏覽器沒有 audioSession，跳過。要不要出聲由畫面上的「聲音」鍵管
+function audioSessionFor(type) {
+  try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch (_) { /* 舊的 iPhone 沒有這個設定 */ }
+}
 function buzzerHud() {
   buzzHud.textContent = (buzz.muted ? "🔕 " : "🔔 ") + (buzz.hz ? Math.round(buzz.hz) + " Hz" : buzz.muted ? "靜音" : "聲音");
   buzzHud.classList.toggle("muted", buzz.muted);
@@ -1138,16 +1236,8 @@ function buzzerApply() {
   const gain = want ? BUZZ_VOLUME * buzz.level : 0;
   if (want === buzz.out && gain === buzz.outGain) return;
   try {
-    if (!buzz.ac) {
-      buzz.ac = new (window.AudioContext || window.webkitAudioContext)();
-      buzz.osc = buzz.ac.createOscillator();
-      buzz.osc.type = "square";
-      buzz.gain = buzz.ac.createGain();
-      buzz.gain.gain.value = 0;
-      buzz.osc.connect(buzz.gain);
-      buzz.gain.connect(buzz.ac.destination);
-      buzz.osc.start();
-    }
+    buzzerOpen();
+    if (want && !au.usedMic) audioSessionFor("playback");
     if (want && buzz.ac.state === "suspended") buzz.ac.resume().catch(() => {});
     const now = buzz.ac.currentTime;
     if (want) buzz.osc.frequency.setValueAtTime(want, now);
@@ -1299,6 +1389,7 @@ function frame(now) {
   if (!state.mod) { buzzerSet(0); return; }               // 預覽停了（還沒執行、編譯失敗、程式卡住）：不能還在響
   if (pv.inflight) { if (now - pv.sentAt > PV_STALL_MS) previewStalled(); return; }   // 上一格還沒算完
   if (pv.loading) return;                                 // 正在換新的模組
+  if (veil.code !== null && veil.code !== state.code) { buzzerSet(0); return; }   // 蓋住了：舊的程式停著、不出聲
   if (now - state.last < state.interval - 1) return;
   state.last = now;
   const audio = pumpAudio();
@@ -1334,6 +1425,7 @@ function previewFrame(d) {
     ctx.roundRect(g.pad + x*(g.cell+g.gap), g.pad + y*(g.cell+g.gap), g.cell, g.cell, g.r);
     ctx.fill();
   }
+  if (veil.code !== null && veil.code === state.code) veilOff();     // 新程式的第一格畫好了：掀開
   stripDraw(d.strip, d.stripGain);
   drawMeter(d.audio ? { level: d.audio.level, beat: !!d.audio.beat, bands: d.audio.bands } : null);
   if (N === 8) artnetSend(fb);   // Art-Net 橋目前只收 8×8 畫面（192 bytes）
@@ -1374,10 +1466,17 @@ let runSeq = 0;
 // 執行（預覽＋背景編韌體）改狀態標籤；正在上傳（USB 或無線）時標籤留給上傳的進度
 const uploading = { usb: false, ota: false };
 function runPill(k) { if (!uploading.usb && !uploading.ota) setPill(k); }
+// 換程式時（歐巴改好、點另一個範例、改了再執行）編譯、載入要一兩秒，這段時間舊的預覽還在跑：手機上切到「預覽」會先看到舊畫面
+// （巴特 2026-12-24）。所以手機先蓋住、舊程式停著不出聲，新程式的第一格畫出來才掀開；編譯失敗、連線失敗也掀開。
+// 電腦版照舊：編譯時舊的預覽繼續跑
+const veilEl = document.getElementById("veil"), veil = { code: null };   // code＝正在等哪一段程式的第一格（null＝沒蓋住）
+function veilOn(code) { if (isMobile() && state.mod && code !== state.code) { veil.code = code; veilEl.hidden = false; } }
+function veilOff() { veil.code = null; veilEl.hidden = true; }
 async function run() {
   const seq = ++runSeq, code = codeEl.value;
   runBtn.disabled = true;
   hideLog();
+  veilOn(code);
   statusEl.textContent = "編譯中…";
   runPill("busy");
   const tStart = performance.now();
@@ -1411,6 +1510,7 @@ async function run() {
     state.code = code;                       // 預覽正在跑的是哪一段程式（測試用來確認連點時只跑最後一個）
     state.fb = null;
     state.n = info.n;
+    placeButtons(info.n, code);
     state.target = info.fps;
     state.interval = 1000 / state.target;
     state.t0 = performance.now();
@@ -1428,7 +1528,7 @@ async function run() {
     if (seq === runSeq) { statusEl.textContent = CLOUD ? "連線失敗——網路斷了嗎？等一下再按一次 ▶ 執行" : "連線失敗——編譯站（run_station.ps1）有開嗎？"; runPill(""); }
     return { ok: false };
   } finally {
-    if (seq === runSeq) runBtn.disabled = false;
+    if (seq === runSeq) { runBtn.disabled = false; if (state.code !== code) veilOff(); }
   }
 }
 
@@ -1645,6 +1745,21 @@ function otaView(st, waitedMs) {
   if (warn) return { text: "無線上傳：等燈板…" + warn, pill: W, warn };
   return { text: quiet ? "無線上傳：等燈板…按住燈板的按鈕 1 再插電，等最下面一排變綠色" : "無線上傳：等燈板…", pill: W };
 }
+// 一次上傳全部（巴特 2026-12-24，老師自己用）：rows＝[{ pair, v }]，v 是每塊燈板 otaView 的結果 → { text, end, pill }。
+// text 一塊一段、用「｜」隔開；百分比是全部平均（完成算 100、還在等的算 0）。全部結束才算結束：都成功＝綠色，有沒成功的＝紅色
+function otaViewAll(rows) {
+  const short = (t) => String(t || "").replace(/^✗\s*無線上傳失敗：/, "").replace(/^燈板說「(.*)」$/, "$1").split("。")[0];
+  const part = ({ pair, v }) => pair + " " + (v.end === "ok" ? "✓" : v.end === "fail" ? "✗ " + short(v.text) : v.pill && v.pill.k === "up" ? `上傳中 ${v.pill.pct | 0}%` : "等燈板");
+  const done = rows.filter((r) => r.v.end === "ok").length, failed = rows.filter((r) => r.v.end === "fail").length;
+  if (done === rows.length) return { text: `✓ ${rows.length} 塊燈板都上傳完成`, end: "ok", pill: { k: "done" } };
+  const line = rows.map(part).join("｜");
+  if (done + failed === rows.length) return { text: line + `｜${failed} 塊沒有成功`, end: "fail", pill: { k: "upfail" } };
+  if (rows.some((r) => !r.v.end && r.v.pill && r.v.pill.k === "up")) {
+    const pct = Math.round(rows.reduce((s, r) => s + (r.v.end === "ok" ? 100 : !r.v.end && r.v.pill && r.v.pill.k === "up" ? r.v.pill.pct | 0 : 0), 0) / rows.length);
+    return { text: line, pill: { k: "up", pct } };
+  }
+  return { text: line, pill: { k: "wait" } };
+}
 // 這一次各段花了幾秒（接在「上傳完成」後面，試做時量時間用）。marks 都是 Date.now()：press＝按下去、sent＝編譯站回說放進置物櫃了、
 // dl＝第一次看到燈板在下載（沒看到就是 0）、done＝燈板說換好了。後兩段是每秒問一次進度看到的，會差一秒左右
 function otaTimes(m) {
@@ -1719,6 +1834,7 @@ const setOta = (t) => { otaStat.textContent = t; otaStat.hidden = !t; if (t) pil
 // 再多擠掉最早的；目前這塊照舊記在 babit.pair（上傳用它）。舊版只記一個號碼的瀏覽器，那一個也算進來
 const PAIRS_KEY = "babit.pairs", PAIRS_MAX = 8;
 const pairTag = document.getElementById("pairtag"), pairX = document.getElementById("pairx"), pairNext = document.getElementById("pairnext");
+const pairAll = document.getElementById("pairall");
 function pairList() {
   let a = [];
   try { a = JSON.parse(stored(PAIRS_KEY) || "[]"); } catch (_) {}
@@ -1743,6 +1859,8 @@ const renderPair = () => {
   pairBtn.textContent = has ? "燈板 " + p : "填入燈板配對碼";
   pairX.hidden = !has;
   pairNext.hidden = !has || pairList().length < 2;
+  pairAll.hidden = pairNext.hidden;
+  pairAll.title = pairAll.hidden ? "" : `一次上傳到記住的全部燈板（${pairList().join("、")}）`;
   pairX.title = has ? `忘掉燈板 ${p} 的配對碼` : "";
 };
 pairNext.addEventListener("click", () => {
@@ -1937,6 +2055,60 @@ async function otaFollow(my, pair) {
     if (v.end) return;
   }
 }
+// 一次上傳全部（巴特 2026-12-24，老師用）：編輯區的程式依序送進記住的每一塊燈板（第一塊編譯，後面的用編譯站快取、馬上就好），
+// 再每秒問每一塊的進度，合成一行（otaViewAll）。不換掉目前選的那一塊；送之前問一次，免得按錯蓋掉別人的燈板
+async function otaSendAll() {
+  const pairs = pairList();
+  if (pairs.length < 2) return;
+  if (otaNeedCode && !(await askOtaCode())) return;
+  const p = panelOfCode(codeEl.value);
+  if (p && p !== size && !confirm(`這段程式是 ${p}×${p} 燈板用的（#define PANEL ${p}），現在選的是 ${size}×${size} 燈板，確定要上傳嗎？`)) return;
+  if (!confirm(`把編輯區的程式一次上傳到這 ${pairs.length} 塊燈板：${pairs.join("、")}？`)) return;
+  const my = ++otaRun;
+  uploading.ota = true;
+  try { await otaFollowAll(my, pairs); }
+  finally { if (my === otaRun) uploading.ota = false; }
+}
+async function otaFollowAll(my, pairs) {
+  const n = pairs.length, rows = [];
+  otaBtn.disabled = pairAll.disabled = true;
+  hideLog();
+  setOta(`無線上傳（${n} 塊燈板）：編譯中…`);
+  setPill("busy");
+  try {
+    for (const pair of pairs) {
+      let j;
+      try { j = await jsonOf(await api("ota/send?pair=" + pair, { method: "POST", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: codeEl.value })); }
+      catch (_) { j = { ok: false, error: "連不上編譯站" }; }
+      if (my !== otaRun) return;
+      if (!j.ok && j.log) { showCompileError(j.log); setOta("✗ 無線上傳：編譯失敗——錯誤訊息在下方"); setPill("fail"); return; }
+      if (!j.ok && j.needCode) { setOta("要輸入課堂代碼才能上傳：再按一次「無線上傳」"); setPill(""); statusEl.textContent = otaStat.textContent; return; }
+      if (!j.ok && j.badCode && otaAsk) { otaNeedCode = true; fitBar(); }
+      rows.push({ pair, v: j.ok ? { pill: { k: "wait" } } : { end: "fail", text: "✗ 無線上傳失敗：" + (j.error || "不明原因") } });
+      setOta(`無線上傳：放進置物櫃 ${rows.length}／${n}…`);
+    }
+  } finally { otaBtn.disabled = pairAll.disabled = false; }
+  const t0 = Date.now();
+  statusEl.textContent = `等 ${n} 塊燈板來拿：每一塊按住按鈕 1，把 USB 線拔掉再插上`;
+  while (my === otaRun) {
+    const v = otaViewAll(rows);
+    setOta(v.text);
+    setPill(v.pill.k, v.pill.pct);
+    if (v.end) { statusEl.textContent = v.text; return; }
+    await new Promise((r) => setTimeout(r, 1000));
+    if (my !== otaRun) return;
+    const late = Date.now() - t0 > 180000;
+    for (const r of rows) {
+      if (r.v.end) continue;
+      if (late) { r.v = { end: "fail", text: "✗ 無線上傳失敗：3 分鐘都沒有來拿" }; continue; }
+      let st = null;
+      try { const res = await api("ota/status?pair=" + r.pair); if (res.status !== 502) st = await jsonOf(res); } catch (_) {}
+      if (my !== otaRun) return;
+      if (st && Object.keys(st).length) r.v = otaView(st, Date.now() - t0);
+    }
+  }
+}
+pairAll.addEventListener("click", otaSendAll);
 window.__bpOta = { usbParts, otaView, on: () => otaOn, twoStage: () => otaTwoStage };
 
 // ── Wi-Fi 設定（巴特 2026-12-08）─────────────────────────────────────────
@@ -2632,6 +2804,8 @@ async function loadGallery() {
   renderGallery();
 }
 
+const PARTY = "多人派對遊戲";           // 官方範例的這個資料夾（5_多人派對遊戲）自己一塊，其他的資料夾都合在「內建範例」
+let partyOpen = false;                  // 手機上這一塊打開了沒（每次開頁都先摺起來：學員做的是單人遊戲，巴特 2026-12-24）
 function renderGallery() {
   cardsEl.innerHTML = "";
   galleryEl.hidden = false;
@@ -2646,14 +2820,23 @@ function renderGallery() {
   }
   let row = null, cat = null;
   for (const ex of galleryList) {
-    const grp = ex.mine ? "我的範例" : "內建範例";     // 只分這兩組（資料夾的分類 ex.category 不拿來分）
+    const grp = ex.mine ? "我的範例" : ex.category === PARTY ? PARTY : "內建範例";     // 順序照清單：內建範例 → 多人派對遊戲 → 我的範例
     if (!row || grp !== cat) {                          // 換組了：開新的一組
       cat = grp;
       const g = document.createElement("div");
       g.className = "group";
-      const lb = document.createElement("div");
-      lb.className = "glabel";
+      const fold = cat === PARTY;
+      const lb = document.createElement(fold ? "button" : "div");
+      lb.className = fold ? "glabel gfold" : "glabel";
       lb.textContent = cat;
+      if (fold) {
+        const setOpen = (on) => { partyOpen = on; g.classList.toggle("open", on); lb.setAttribute("aria-expanded", String(on)); };
+        g.classList.add("fold");
+        lb.type = "button";
+        lb.dataset.n = galleryList.filter((e) => e.category === PARTY && !e.mine).length;
+        lb.addEventListener("click", () => { if (isMobile()) setOpen(!partyOpen); });
+        setOpen(partyOpen);
+      }
       row = document.createElement("div");
       row.className = "gcards";
       g.append(lb, row);
@@ -2664,12 +2847,19 @@ function renderGallery() {
 }
 
 // 空白作品：只有 setup／loop 的骨架，從零開始寫（或叫歐巴助教從零做）。取代以前的「＋ 新增範例」「重新建一個範例」
+// 預設 USB（電池）朝下拿、亮度跟範例一樣調暗（巴特 2026-12-24）
 const blankCode = (n) => `// 我的作品
 #define PANEL ${n}              // 燈板：8（8×8）或 16（16×16）
+#define USB_DOWN             // 拿法：USB（電池）朝下
 #include "BatoPixel.h"
 
 void setup() {
-  begin();                   // 啟動燈板、麥克風、傾斜感測、旋鈕
+  begin();                   // 啟動燈板、按鈕、蜂鳴器
+#ifdef __EMSCRIPTEN__
+  brightness(0.45);          // 網頁預覽的亮度
+#else
+  brightness(0.075);         // 燈板的亮度：想亮一點改成 0.2、0.5
+#endif
 }
 
 void loop() {                // 每 1/60 秒執行一次，每次畫出「現在這一格」
@@ -2709,6 +2899,9 @@ async function pickBlank() {
   return true;
 }
 
+// 名稱用卡片的字（13px）寫出來有多寬：卡片裡放得下 96
+const nameCtx = document.createElement("canvas").getContext("2d");
+function nameWidth(t) { nameCtx.font = "13px system-ui, sans-serif"; return nameCtx.measureText(t).width; }
 function makeCard(ex) {
   const b = document.createElement("button");
   b.className = "card" + (ex.id === currentId ? " on" : "");
@@ -2734,7 +2927,7 @@ function makeCard(ex) {
     im.src = src;
   }
   const nm = document.createElement("div");
-  nm.className = "cname";
+  nm.className = "cname" + (nameWidth(ex.title) > 95 ? " long" : "");
   nm.textContent = ex.title;
   b.title = ex.title + (ex.desc ? "\n" + ex.desc : "");   // 卡片上只放標題：說明（程式檔頭的 @desc）滑鼠移上去才看得到
   b.append(th, nm);
@@ -2817,7 +3010,7 @@ const darkPixels = (px, stride) => {
 function thumbShow(th, src, frames) {
   th.classList.remove("hint");
   th.textContent = "";
-  th.style.backgroundImage = "url(" + src + ")";
+  th.style.backgroundImage = 'url("' + src + '")';     // 要加引號：名字有括號的範例（「對打球(2)」）網址裡有括號
   th.style.setProperty("--frames", frames);
 }
 function thumbHint(th, text) {
@@ -3078,6 +3271,9 @@ async function loadFirstExample() {
 }
 
 function renderSize() {
+  document.body.classList.toggle("p8", size === 8);
+  if (size === 8 && au.kind) { disconnectSrc(); meter.classList.remove("on"); }   // 8×8 沒有麥克風：開著的先關掉
+  if (size === 8 && tilt.on) tiltBtn.click();
   sz8.classList.toggle("on", size === 8);
   sz16.classList.toggle("on", size === 16);
 }
@@ -3289,7 +3485,7 @@ importFile.addEventListener("change", () => {
 // 分頁裡也有「重新開始對話」；對話不跟著範例存。回來的程式直接放進編輯區並執行（不貼在對話裡），編譯失敗自動把錯誤訊息帶回去修一次。
 // 歐巴改完不會蓋掉範例（卡片照樣亮著，程式算「改過」）：要留下來就按「存成我的範例」（自己的範例按「存回」）。
 // 請求經過編譯站的 /oba/chat（課堂代碼照舊）轉給歐巴助教的容器（cloud/oba/server.js），對話只存在這個分頁
-const tabsEl = document.getElementById("tabs"), tabCode = document.getElementById("tabcode"), tabOba = document.getElementById("taboba");
+const tabsEl = document.getElementById("tabs"), tabCode = document.getElementById("tabcode"), tabOba = document.getElementById("taboba"), tabView = document.getElementById("tabview");
 const obaEl = document.getElementById("oba"), obaLog = document.getElementById("obalog"), obaMsg = document.getElementById("obamsg");
 const obaSendBtn = document.getElementById("obasend"), obaResetBtn = document.getElementById("obareset"), obaWorkEl = document.getElementById("obawork");
 const codePanel = document.getElementById("codepanel");
@@ -3297,8 +3493,11 @@ const oba = { enabled: false, checked: false, busy: false, history: [], tab: "co
 window.__bpOba = oba;
 const obaOn = () => CLOUD && oba.enabled && Boolean(classCode);
 function renderObaWork() { obaWorkEl.textContent = "正在改：" + workName(); }
+// t：code 程式、oba 歐巴助教、view 預覽（只有手機；電腦版的預覽一直在右邊）
 function setTab(t) {
   oba.tab = t;
+  for (const k of ["code", "oba", "view"]) document.body.classList.toggle("mt-" + k, t === k);
+  tabView.classList.toggle("on", t === "view"); tabView.setAttribute("aria-selected", String(t === "view"));
   codePanel.hidden = t !== "code";
   obaEl.hidden = t !== "oba";
   tabCode.classList.toggle("on", t === "code"); tabCode.setAttribute("aria-selected", String(t === "code"));
@@ -3310,12 +3509,16 @@ function setTab(t) {
 // 沒接上歐巴助教時對話框最上面說明（#obaoff）。離線版沒有歐巴助教
 const obaOffEl = document.getElementById("obaoff");
 const obaShow = () => obaOn() || ver.target === "dev";
+// 手機點作品進來停在哪一個分頁：範例先看「預覽」；空白作品沒有東西看，直接停在「歐巴助教」。都不停在「程式」（巴特 2026-12-24：手機上不會有人去看程式）
+const firstTab = () => currentId === BLANK_ID && oba.enabled && obaShow() ? "oba" : "view";
 function renderOba() {
-  tabsEl.hidden = !obaShow();
-  if (!obaShow() && oba.tab === "oba") setTab("code");
+  tabsEl.hidden = !obaShow() && !isMobile();
+  tabOba.hidden = !obaShow();
+  tabView.hidden = !isMobile();
+  if (!obaShow() && oba.tab === "oba") setTab(isMobile() ? "view" : "code");
   const off = obaShow() && !oba.enabled;
   obaOffEl.hidden = !off;
-  obaOffEl.textContent = off ? "這台電腦還沒接上歐巴助教（要金鑰），現在送出去不會有回答。接上之後這個對話框就能用。" : "";
+  obaOffEl.textContent = off ? "這台電腦還沒接上歐巴（要金鑰），現在送出去不會有回答。接上之後這個對話框就能用。" : "";
 }
 async function obaInit() {
   let s = null;
@@ -3342,7 +3545,7 @@ function obaStart() {
   oba.history = [];
   obaLog.textContent = "";
   renderObaWork();
-  obaLine("head", "跟歐巴說你想怎麼改，例如：顏色換成藍色、按鈕 1 按下去的時候放一發煙火。歐巴改好會自動放進「程式」並執行。");
+  obaLine("head", "跟歐巴說你想怎麼改，例如：顏色換成藍色、按鈕 1 按下去的時候放一發煙火。" + (isMobile() ? "歐巴改好會自動切到「預覽」給你看。" : "歐巴改好會自動放進「程式」並執行。"));
 }
 // 問一次歐巴（經過編譯站，課堂代碼照舊由 api() 帶上）。沒開（off）、這堂課額度用完（budget）都是一句 error，照樣顯示在對話裡
 async function obaAsk(message, fix) {
@@ -3351,10 +3554,15 @@ async function obaAsk(message, fix) {
 }
 // 一來一回：問歐巴 → 回答顯示在對話裡 → 有程式就放進編輯區並執行 → 編譯失敗就帶錯誤訊息回去修一次（fix 那一輪不再修）
 async function obaTurn(message, fix) {
-  const wait = obaLine("wait", fix ? "歐巴照錯誤訊息修改中…" : "歐巴想一下…");
+  // 一題要等幾十秒，等的時候秒數一直加，才看得出還在做、不是壞掉（文字是巴特 2026-12-24 定的）
+  const t0 = Date.now();
+  const waitText = () => `歐巴${fix ? "照錯誤訊息修改" : "想"}了 ${Math.floor((Date.now() - t0) / 1000)} 秒，通常要一分鐘`;
+  const wait = obaLine("wait", waitText());
+  const tick = setInterval(() => { wait.textContent = waitText(); }, 250);
   let j;
   try { j = await obaAsk(message, fix); }
   catch (_) { j = { ok: false, error: "連線失敗——網路斷了嗎？等一下再問一次" }; }
+  clearInterval(tick);
   wait.remove();
   if (!j.ok) { obaLine("err", j.error || "歐巴出了點問題，再問一次"); return; }
   if (message) oba.history.push({ role: "user", text: message });
@@ -3365,8 +3573,8 @@ async function obaTurn(message, fix) {
   codeEl.value = j.code;                       // 範例（loadedCode、currentId）不動：算是改過的程式
   saveDraftSoon();
   renderExButtons();
-  if (isMobile()) window.scrollTo(0, 0);       // 手機：捲回最上面的預覽，看歐巴改的效果（PRD「直式版面」）
   const r = await run();
+  if (r && r.ok && isMobile() && oba.tab === "oba" && !obaMsg.value.trim()) setTab("view");   // 手機：改好就切到「預覽」看效果（正在打下一句就不切）
   if (r && !r.ok && typeof r.log === "string") {
     if (fix) { obaLine("note", "還是編譯失敗：換個說法再問一次，或請老師看看。"); return; }
     obaLine("note", "這段程式編譯失敗了，請歐巴照錯誤訊息修一次…");
@@ -3385,6 +3593,8 @@ async function obaSubmit() {
 }
 tabCode.addEventListener("click", () => setTab("code"));
 tabOba.addEventListener("click", () => setTab("oba"));
+tabView.addEventListener("click", () => setTab("view"));
+runBtn.addEventListener("click", () => { if (isMobile()) setTab("view"); });       // 手機在「程式」按執行：切過去看
 obaSendBtn.addEventListener("click", obaSubmit);
 obaMsg.addEventListener("keydown", (e) => {
   // Enter 送出、Shift+Enter 換行；注音、拼音選字時按的 Enter 不算
@@ -3424,6 +3634,8 @@ function placeForWidth() {
     runBtn.after(sizeSegEl);
     workbarEl.insertBefore(aiGuideEl, workbarEl.firstChild);   // 電腦版：排在右上角那一排的最前面（巴特 2026-12-08）
   }
+  if (m !== (oba.tab === "view")) setTab(m ? "view" : "code");  // 剛變窄：從預覽開始；變寬：預覽回到右邊，左邊放程式
+  renderOba();
   fitBar();
 }
 // ── 動作列排一排還是兩排（巴特 2026-12-10）──────────────────────────────
@@ -3474,6 +3686,7 @@ function mobileGo(page, push = true) {
   document.body.classList.toggle("mpage-edit", edit);
   document.body.classList.toggle("mpage-list", !edit);
   if (edit && push && !(history.state && history.state.babit === "edit")) history.pushState({ babit: "edit" }, "");
+  if (edit && push) setTab(firstTab());
   window.scrollTo(0, 0);
 }
 document.getElementById("back").addEventListener("click", () => {
@@ -3546,6 +3759,9 @@ renderSize();
     await handoffOld();              // 舊網址（online.bato.tw）存的範例與草稿，第一次打開時搬過來
     store = browserStore;
     draft = readDraft();
+    // 沒選過尺寸、但上次做到一半的作品是另一種尺寸：尺寸跟著那個作品，不然一打開就提醒「尺寸不對」
+    const dp = draft && !stored(SIZE_KEY) ? panelOfCode(draft.code) : null;
+    if (dp === 8 || dp === 16) { size = dp; renderSize(); }
   } else artnetConnect();
   if (CLOUD || ver.target === "dev") obaInit();
   await loadGallery();

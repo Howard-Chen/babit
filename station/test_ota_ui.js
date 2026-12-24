@@ -32,7 +32,8 @@ const alive = () => new Promise((resolve) => {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     const dialogs = [];
-    page.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss(); });
+    let acceptDialog = false;                       // 一次上傳全部會先問一次（confirm）：測試要按「確定」時打開
+    page.on("dialog", (d) => { dialogs.push(d.message()); if (acceptDialog) d.accept(); else d.dismiss(); });
     // 配對碼：2026-12-08 改版起是動作列下面展開的輸入框（#pairbox），不是瀏覽器的輸入視窗
     const typePair = async (v) => {
       await page.waitForFunction(() => !document.getElementById("pairbox").hidden, { timeout: 5000 }).catch(() => {});
@@ -165,8 +166,33 @@ const alive = () => new Promise((resolve) => {
       await page.click("#pairnext");
       await page.click("#pairnext");
       say((await text("#pair")) === "燈板 4827", "三塊輪流一圈回到 4827");
+      // 一次上傳全部（巴特 2026-12-24，老師用）：箭頭右邊再貼一條窄的直條「»」，同一份程式送進記住的每一塊燈板
+      say(await shown("#pairall") && (await text("#pairall")).trim() === "»", "兩塊以上：箭頭右邊有「»」（一次上傳全部）");
+      {
+        const bn2 = await rect("#pairnext"), ba = await rect("#pairall");
+        say(ba.w <= 18 && ba.h > ba.w * 1.5 && Math.abs(bn2.r - ba.x) <= 1 && Math.abs(ba.y - bn2.y) <= 1 && Math.abs(ba.b - bn2.b) <= 1,
+            `「»」是窄的直條、貼在箭頭右邊（${Math.round(ba.w)}×${Math.round(ba.h)}）`);
+      }
+      const sentBefore = fake.sent.length, askedBefore = dialogs.length;
+      await page.click("#pairall");
+      await sleep(300);
+      say(dialogs.length === askedBefore + 1 && /3 塊燈板/.test(dialogs[dialogs.length - 1]) && /4827、1234、6650/.test(dialogs[dialogs.length - 1]) && fake.sent.length === sentBefore,
+          "按「»」先問要不要送給這 3 塊（寫出號碼）；按取消就不送（" + (dialogs[dialogs.length - 1] || "") + "）");
+      fake.send = { ok: true, seq: 11, size: 400000 };
+      fake.statuses = [{ ready: false, seq: 0, board: { state: "done", pct: 100, err: "", ago: 0 } }];
+      acceptDialog = true;
+      const codeNow = await page.$eval("#code", (el) => el.value);
+      await page.click("#pairall");
+      const allDone = await waitText(/3 塊燈板都上傳完成/);
+      acceptDialog = false;
+      const got = fake.sent.slice(sentBefore);
+      say(got.map((x) => x.pair).join(",") === "4827,1234,6650" && codeNow.length > 0 && got.every((x) => x.body === codeNow),
+          "按確定：同一份程式依序送給 4827、1234、6650（" + got.map((x) => x.pair).join(",") + "）");
+      say(allDone && (await page.$eval("#pill", (el) => el.dataset.state)) === "done" && /3 塊燈板都上傳完成/.test(await text("#status")),
+          "三塊都換好：綠色「上傳完成」，動作列下面寫「" + await text("#status") + "」");
+      say((await text("#pair")) === "燈板 4827" && await cur() === "4827", "一次上傳全部不會換掉目前選的那塊（還是 4827）");
       await page.click("#pair");
-      say(await shown("#pairbox") && !(await shown("#pairx")) && !(await shown("#pairnext")), "打開輸入框時叉叉、箭頭跟著標籤收起來");
+      say(await shown("#pairbox") && !(await shown("#pairx")) && !(await shown("#pairnext")) && !(await shown("#pairall")), "打開輸入框時叉叉、箭頭、「»」跟著標籤收起來");
       await page.click("#paircancel");
       fake.send = { ok: true, seq: 9, size: 400000 };
       fake.statuses = [{ ready: false, seq: 0, board: { state: "done", pct: 100, err: "", ago: 0 } }];
@@ -182,7 +208,7 @@ const alive = () => new Promise((resolve) => {
       await page.click("#pairnext");
       say((await text("#pair")) === "燈板 4827", "按箭頭：6650 的下一塊回到 4827");
       await page.click("#pairx");
-      say((await text("#pair")) === "燈板 6650" && await shown("#pairx") && !(await shown("#pairnext")), "只剩一塊：留叉叉、沒有箭頭");
+      say((await text("#pair")) === "燈板 6650" && await shown("#pairx") && !(await shown("#pairnext")) && !(await shown("#pairall")), "只剩一塊：留叉叉、沒有箭頭和「»」");
       await page.click("#pairx");
       say((await text("#pair")) === "填入燈板配對碼" && !(await shown("#pairx")) && !(await shown("#pairnext")) && !(await cur()) && JSON.stringify(await pairs()) === "[]",
           "全部忘掉：回到「填入燈板配對碼」，叉叉、箭頭都不出現");

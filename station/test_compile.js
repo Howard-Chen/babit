@@ -133,6 +133,21 @@ const say = (ok, msg) => { if (!ok) bad++; console.log((ok ? "  ok   " : "  FAIL
       : [[0, 0], [panel - 1, 0], [0, panel - 1]].map(([x, y]) => m._bp_led_index(x, y)).join("、");
     say(got === want.join("、"), `${panel}×${panel} 燈號：左上、右上、左下 → ${got}（期望 ${want.join("、")}）`);
   }
+  // #define USB_DOWN（巴特 2026-12-24：燈板統一 USB、電池朝下拿）：送燈時多轉一下，USB 朝下看就是正的；角度要跟範例的 TURN = 270 一樣。
+  // 傾斜跟著畫面轉：USB 朝下立著（板子原本的「左邊」朝地）時，tilt.y() 要是 1
+  for (const [panel, want] of [[8, [7, 63, 0]], [16, [0, 15, 240]]]) {
+    const j = await post("preview", prog(OKBODY, "#define PANEL " + panel + "\n#define USB_DOWN\n"));
+    const m = j.ok ? await loadModule(j.js) : null;
+    const got = !m ? "（編譯失敗 " + firstError(j.log) + "）" : [[0, 0], [panel - 1, 0], [0, panel - 1]].map(([x, y]) => m._bp_led_index(x, y)).join("、");
+    say(got === want.join("、"), `${panel}×${panel}＋USB_DOWN 燈號：左上、右上、左下 → ${got}（期望 ${want.join("、")}）`);
+    const tl = !m || typeof m._bp_hold_tilt_x_of !== "function" ? "（沒有）" : [[-1, 0], [0, 1]].map(([x, y]) => Math.round(m._bp_hold_tilt_x_of(x, y)) + "," + Math.round(m._bp_hold_tilt_y_of(x, y))).join("｜");
+    say(tl === "0,1｜1,0", `${panel}×${panel}＋USB_DOWN 傾斜：板子的（-1,0）、（0,1）→ ${tl}（期望 0,1｜1,0）`);
+  }
+  {
+    const j = await post("preview", prog(OKBODY, "#define PANEL 8\n"));
+    const m = j.ok ? await loadModule(j.js) : null;
+    say(!!m && typeof m._bp_hold_tilt_x_of === "function" && m._bp_hold_tilt_x_of(-1, 0) === -1 && m._bp_hold_tilt_y_of(-1, 0) === 0, "沒寫 USB_DOWN：傾斜不轉，跟以前一樣");
+  }
   const TESTS = path.join(__dirname, "..", "firmware", "panel_tests");
   for (const f of fs.readdirSync(TESTS).filter((f) => f.endsWith(".ino"))) {
     const j = await post("preview", fs.readFileSync(path.join(TESTS, f), "utf8"));

@@ -180,6 +180,10 @@ int bp_link_on() { return 0; }
 EMSCRIPTEN_KEEPALIVE
 int bp_led_index(int x, int y) { return bp_index(x, y); }
 
+// 傾斜照拿法轉（#define USB_DOWN，板子讀 IMU 時用的那兩個函式）：測試核對
+extern "C" EMSCRIPTEN_KEEPALIVE float bp_hold_tilt_x_of(float x, float y) { return bp_hold_tilt_x(x, y); }
+extern "C" EMSCRIPTEN_KEEPALIVE float bp_hold_tilt_y_of(float x, float y) { return bp_hold_tilt_y(x, y); }
+
 // 亮度 k（0–1）在接 PD（pd＝1）或接電腦（pd＝0）時燈條實際的亮度 0–255（板子用的 bp_led_bri）：測試核對
 EMSCRIPTEN_KEEPALIVE
 int bp_led_level(float k, int pd) { return bp_led_bri(k, pd != 0); }

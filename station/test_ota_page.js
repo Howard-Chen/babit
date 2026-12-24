@@ -13,10 +13,10 @@ const m = html.match(/\/\/ ── 無線上傳的純函式（開始）[^\n]*\n([
 let bad = 0;
 const say = (ok, msg) => { if (!ok) bad++; console.log((ok ? "  ok   " : "  FAIL ") + msg); };
 if (!m) { say(false, "app.html 裡找不到「無線上傳的純函式」那一段"); process.exit(1); }
-const { usbParts, otaView, otaTimes, otaDiag, sameOnBoard, skipNote, pairParse, pairCheck, pairFree } = new Function(m[1] + "\nreturn { usbParts, otaView, otaTimes: typeof otaTimes === 'function' ? otaTimes : null, otaDiag: typeof otaDiag === 'function' ? otaDiag : null," +
+const { usbParts, otaView, otaTimes, otaDiag, sameOnBoard, skipNote, pairParse, pairCheck, pairFree, otaViewAll } = new Function(m[1] + "\nreturn { usbParts, otaView, otaTimes: typeof otaTimes === 'function' ? otaTimes : null, otaDiag: typeof otaDiag === 'function' ? otaDiag : null," +
   " sameOnBoard: typeof sameOnBoard === 'function' ? sameOnBoard : null, skipNote: typeof skipNote === 'function' ? skipNote : null," +
   " pairParse: typeof pairParse === 'function' ? pairParse : null, pairCheck: typeof pairCheck === 'function' ? pairCheck : null," +
-  " pairFree: typeof pairFree === 'function' ? pairFree : null };")();
+  " pairFree: typeof pairFree === 'function' ? pairFree : null, otaViewAll: typeof otaViewAll === 'function' ? otaViewAll : null };")();
 
 console.log("── USB 上傳分段");
 const bin = new Uint8Array(0x60000).map((_, i) => (i * 7) & 255);
@@ -98,6 +98,24 @@ v = otaView(cf(false, "done", 100), 5000);
 say(v.end === "ok" && /上傳完成/.test(v.text) && /找老師/.test(v.text), "撞號時燈板說完成：照樣算完成，提醒可能被另一塊拿走「" + v.text + "」");
 v = otaView(st(true, "waiting", 0, 1), 5000);
 say(!v.warn, "沒有撞號：沒有提示");
+
+// 一次上傳全部（巴特 2026-12-24）：同一份程式送進記住的每一塊燈板，每塊的進度（otaView 的結果）合成一行＋一顆狀態標籤
+console.log("── 一次上傳全部：每塊燈板的進度合成一行");
+if (!otaViewAll) say(false, "app.html 的純函式裡沒有 otaViewAll");
+else {
+  const W = { pill: { k: "wait" } }, U = (pct) => ({ pill: { k: "up", pct } }), D = { end: "ok", pill: { k: "done" } }, F = { end: "fail", pill: { k: "upfail" }, text: "✗ 無線上傳失敗：燈板說「下載失敗」" };
+  let a = otaViewAll([{ pair: "4827", v: W }, { pair: "1234", v: W }]);
+  say(!a.end && a.pill.k === "wait" && a.text === "4827 等燈板｜1234 等燈板", `還沒有燈板來拿：等燈板（${a.text}）`);
+  a = otaViewAll([{ pair: "4827", v: D }, { pair: "1234", v: U(40) }, { pair: "5512", v: W }]);
+  say(!a.end && a.pill.k === "up" && a.pill.pct === 47 && a.text === "4827 ✓｜1234 上傳中 40%｜5512 等燈板",
+      `有一塊在下載：上傳中，百分比是全部平均（完成算 100、等的算 0；${a.text}，${a.pill.pct}%）`);
+  a = otaViewAll([{ pair: "4827", v: D }, { pair: "1234", v: D }]);
+  say(a.end === "ok" && a.pill.k === "done" && a.text === "✓ 2 塊燈板都上傳完成", `全部完成：綠色（${a.text}）`);
+  a = otaViewAll([{ pair: "4827", v: D }, { pair: "1234", v: F }]);
+  say(a.end === "fail" && a.pill.k === "upfail" && a.text === "4827 ✓｜1234 ✗ 下載失敗｜1 塊沒有成功", `都結束了、有失敗：紅色，寫哪一塊沒成功（${a.text}）`);
+  a = otaViewAll([{ pair: "4827", v: F }, { pair: "1234", v: W }]);
+  say(!a.end && a.pill.k === "wait" && a.text === "4827 ✗ 下載失敗｜1234 等燈板", `有失敗但還有在等的：繼續等（${a.text}）`);
+}
 
 // 2026-12-09 巴特定：配對碼可以改。課前老師用「Wi-Fi 設定」接每一塊燈板時，燈板回 BPPAIR CODE <號碼> <AUTO|SET> <晶片雜湊>，
 // 工具頁記住這一批看過的燈板（號碼＋雜湊，存在瀏覽器），不同的燈板同一個號碼就提醒；同一塊接兩次不算

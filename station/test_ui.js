@@ -60,7 +60,7 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     //    8×8：範例分組、第一個範例；硬體設定頁已拿掉
     say(await page.$eval("#sz8", (el) => el.classList.contains("on")), "選過 8×8，重新整理後還是 8×8");
     // 「我的範例」不算：開發機的桌面捷徑開的就是這份工作區，8×8 的「我的範例」隨時可能有巴特自己存的東西
-    say(JSON.stringify((await labels()).filter((l) => l !== "我的範例")) === JSON.stringify(["內建範例"]), "8×8 範例分組（只分內建範例、我的範例）：" + (await labels()).join("、"));
+    say(JSON.stringify((await labels()).filter((l) => l !== "我的範例")) === JSON.stringify(["內建範例", "多人派對遊戲"]), "8×8 範例分組（內建範例、多人派對遊戲、我的範例）：" + (await labels()).join("、"));
     say((await editor()).includes("#define PANEL 8") && (await editor()).includes("彩虹流動"), "編輯區載入 8×8 的第一個範例");
     say(!(await page.$("#hwbtn")) && !(await page.$("#hw")), "硬體設定頁已拿掉");
     // 範例卡片：只有縮圖和標題（說明改放在滑鼠提示），每一組排成兩排——範例多了以後不用一直左右拖（2026-11-24）
@@ -239,10 +239,10 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
       "  clear();\n  dot(0, 0, rgb(knob.value() * 200, clicks * 10, button2.pressed() ? 255 : 0));\n  brightness(0.3f);\n  show();\n}\n"));
     const px0 = () => page.evaluate(() => Array.from((window.__bp.fb || []).slice(0, 3)));
     const frames = (n) => page.evaluate((k) => new Promise((ok) => { const go = () => (k-- > 0 ? requestAnimationFrame(go) : ok()); go(); }), n);
-    say(await visible("#knob") && await visible("#btn1") && await visible("#btn2") && await visible("#btn3") && await visible("#btn4"), "預覽下方有旋鈕滑桿與四顆按鈕");
+    say(!(await visible("#knob")) && !(await visible("#mic")) && await visible("#btn1") && await visible("#btn2") && await visible("#btn3") && await visible("#btn4"), "選 8×8：預覽下方有四顆按鈕，沒有旋鈕和麥克風（那塊燈板沒有）");
     const spots = await page.evaluate(() => ["btn1", "btn2", "btn3", "btn4"].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
-    say(spots[0][1] === spots[1][1] && spots[2][1] === spots[3][1] && spots[2][1] > spots[0][1] && spots[0][0] === spots[2][0] && spots[1][0] === spots[3][0] && spots[1][0] > spots[0][0],
-        "四顆按鈕排成兩排，跟板子一樣：1、2 在上，3、4 在下（" + JSON.stringify(spots) + "）");
+    say(spots[1][1] === spots[3][1] && spots[0][1] === spots[2][1] && spots[0][1] > spots[1][1] && spots[1][0] === spots[0][0] && spots[3][0] === spots[2][0] && spots[3][0] > spots[1][0],
+        "8×8 的四顆按鈕跟板子（USB 朝下）一樣：左邊由上到下 2、1，右邊由上到下 4、3（" + JSON.stringify(spots) + "）");
     const fits = await page.evaluate(() => { const row = document.getElementById("inputs").getBoundingClientRect(), col = document.querySelector(".right").getBoundingClientRect(); return row.left >= col.left && row.right <= col.right; });
     say(fits, "旋鈕、按鈕那一列沒有超出右邊的欄位");
     await page.$eval("#knob", (el) => { el.value = "25"; el.dispatchEvent(new Event("input")); });
@@ -687,7 +687,7 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
 
     // 12b. 連點三個範例：只跑最後一個（預覽跑的就是編輯區那段程式，前面的結果回來也不會蓋過去）；按執行送的預覽帶 bg=1
     await page.$eval("#status", (el) => { el.textContent = ""; });
-    for (const t of ["彩虹流動", "FFT頻譜", "英文跑馬燈"])
+    for (const t of ["彩虹流動", "貪吃蛇", "英文跑馬燈"])
       await page.evaluate((n) => [...document.querySelectorAll(".card")].find((c) => c.querySelector(".cname").textContent === n).click(), t);
     const settled = await page.waitForFunction(() => window.__bp && window.__bp.code === document.getElementById("code").value &&
       /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 }).then(() => true, () => false);
@@ -698,19 +698,19 @@ const OKBODY = "void setup() {\n  begin();\n}\n\nvoid loop() {\n  dot(0, 0, RED)
     say(runReqs.length > 0 && allBgPreview, `按執行送的預覽都帶 bg=1（${runReqs.length} 次）` + (allBgPreview ? "" : "：" + runReqs.find((u) => !u.endsWith("?bg=1")).replace(STATION, "")));
 
     // 12c. 連點範例時，前面點的範例比較晚才拿到（網路慢、電腦忙）：還是最後點的那個贏，不會被晚到的蓋掉。
-    //      把「FFT頻譜」的請求攔住晚 800 毫秒放行，依序點 彩虹流動 → FFT頻譜 → 英文跑馬燈
-    const slowFft = (r) => {
-      if (r.url().includes("/example?id=") && decodeURIComponent(r.url()).includes("FFT")) setTimeout(() => r.continue().catch(() => {}), 800);
+    //      把「貪吃蛇」的請求攔住晚 800 毫秒放行，依序點 彩虹流動 → 貪吃蛇 → 英文跑馬燈
+    const slowOne = (r) => {
+      if (r.url().includes("/example?id=") && decodeURIComponent(r.url()).includes("貪吃蛇")) setTimeout(() => r.continue().catch(() => {}), 800);
       else r.continue().catch(() => {});
     };
     await page.setRequestInterception(true);
-    page.on("request", slowFft);
-    for (const t of ["彩虹流動", "FFT頻譜", "英文跑馬燈"])
+    page.on("request", slowOne);
+    for (const t of ["彩虹流動", "貪吃蛇", "英文跑馬燈"])
       await page.evaluate((n) => [...document.querySelectorAll(".card")].find((c) => c.querySelector(".cname").textContent === n).click(), t);
-    await new Promise((r) => setTimeout(r, 1500));          // 這時候 FFT 的程式已經回來了
+    await new Promise((r) => setTimeout(r, 1500));          // 這時候貪吃蛇的程式已經回來了
     await page.waitForFunction(() => window.__bp && window.__bp.code === document.getElementById("code").value &&
       /執行中/.test(document.getElementById("status").textContent), { timeout: 30000 }).catch(() => {});
-    page.off("request", slowFft);
+    page.off("request", slowOne);
     await page.setRequestInterception(false);
     const litNow = await page.$$eval(".card.on .cname", (els) => els.map((e) => e.textContent).join("、"));
     say((await editor()).includes("英文跑馬燈") && litNow === "英文跑馬燈" && (await page.evaluate(() => window.__bp.code.includes("英文跑馬燈"))),

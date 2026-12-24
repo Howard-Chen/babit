@@ -24,8 +24,12 @@ const firstError = (log) => (log || "").split(/\r?\n/).find((l) => /error/.test(
   for (const must of ["#define PANEL", '#include "BatoPixel.h"', "seconds()", "show()", "delay()", "我的範例", "@desc", "#define PORT",
                       "button3", "button4", "buzzer.beep(", "buzzer.tone(", "buzzer.off()", "buzzer.playing()", "buzzer.ready()", "NOTE_C7",
                       // 只看說明書寫程式的 AI 實際卡住、猜錯的地方（2026-11-23 找 3 個代理人試寫的結果）
-                      "1 在左、2 在右", "不是毫秒", "`tone()`", "pitches.h", "同一格裡問幾次答案都一樣", "randomSeed()", "學員沒要求時不要做暫停"])
+                      "不是毫秒", "`tone()`", "pitches.h", "同一格裡問幾次答案都一樣", "randomSeed()", "學員沒要求時不要做暫停"])
     say(text.includes(must), "說明書有寫到「" + must + "」");
+  // 巴特 2026-12-24：沒特別說就是 USB（電池）朝下、亮度用範例那個比較暗的；8×8 只有按鈕和蜂鳴器
+  for (const must of ["#define USB_DOWN", "左邊兩顆由上到下是按鈕 2、按鈕 1", "右邊兩顆由上到下是按鈕 4、按鈕 3", "brightness(0.075);", "學員說要亮", "8×8 的燈板沒有旋鈕、麥克風、傾斜感測器，也不接燈條"])
+    say(text.includes(must), "說明書有寫到「" + must + "」");
+  say(blocks0.every((b) => /^#define USB_DOWN\b/m.test(b) && /brightness\(0\.075\);/.test(b)), "範例程式都是 USB 朝下、預設調暗");
   // 蜂鳴器音量（2026-12-01 加 buzzer.volume()；2026-12-03 巴特實機聽過）：要小聲是調音量，不能再教 AI「音量不能調、改用低的音」；
   // 實機聽到的範圍也要寫到（太小的數字聽不到、有的音調小了不會變小聲）
   for (const must of ["buzzer.volume(", "0.2 以下幾乎聽不到", "音色"])

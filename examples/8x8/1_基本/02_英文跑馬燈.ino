@@ -5,9 +5,12 @@
 // 按鈕 2：換顏色（彩虹隨字 → 紅 → 黃 → 綠 → 藍 → 白）
 // 字型是自己畫的：每個字 5 排、每排 3 格，'#' 亮、'.' 暗。有 A–Z、0–9、空白和 ! ? . , - :，小寫自動當大寫。
 // 捲動的做法：把整句話攤成一長條「欄」，畫面是 WIDTH 欄寬的窗戶，隨時間往右滑。
+// 板子 USB 朝下放（TURN = 270）；想換方向改 TURN。網頁預覽的畫面一律是正的（不轉）。
 #define PANEL 8
 #include "BatoPixel.h"
 
+const int TURN = 270;               // 板子的方向：USB 朝左 0、朝上 90、朝右 180、朝下 270
+const int Q = ((TURN % 360 + 360) % 360) / 90;   // 轉了幾個 90 度
 const char* const TEXTS[] = {"HELLO", "BABIT"};          // 要捲動的句子：想加幾句就加幾句，例如自己的名字
 const int COUNT = sizeof(TEXTS) / sizeof(TEXTS[0]);      // 有幾句
 const Color COLORS[] = {RED, YELLOW, GREEN, BLUE, WHITE};    // 按鈕 2 的單色（彩虹隨字之後依序換）
@@ -55,6 +58,20 @@ int colorMode = 0;                  // 0＝彩虹隨字，1 之後是 COLORS 裡
 float pos = 0;                      // 捲到第幾欄（有小數）：每格加上「速度 × 經過的秒數」，轉旋鈕時才不會跳
 float lastT = 0;                    // 上一格的 seconds()
 
+// ───── 畫圖：全部經過 px()，照 TURN 轉正再點亮 ─────
+void px(int x, int y, Color c) {
+  if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) return;
+#ifdef __EMSCRIPTEN__
+  const int q = 0;                                       // 網頁預覽一律畫正的
+#else
+  const int q = Q;
+#endif
+  if (q == 1) { int t = x; x = y; y = WIDTH - 1 - t; }
+  else if (q == 2) { x = WIDTH - 1 - x; y = HEIGHT - 1 - y; }
+  else if (q == 3) { int t = x; x = WIDTH - 1 - y; y = t; }
+  dot(x, y, c);
+}
+
 void setup() {
   begin();
 }
@@ -88,7 +105,7 @@ void loop() {
     Color color = colorMode == 0 ? hsv((col - LEAD) * 11, 255, 255)   // 彩虹隨字：越後面的字色相越大，紅 → 藍
                                  : COLORS[colorMode - 1];
     for (int y = 0; y < 5; y++)
-      if (g->rows[y][c] == '#') dot(x, TOP + y, color);
+      if (g->rows[y][c] == '#') px(x, TOP + y, color);
   }
   show();
 }

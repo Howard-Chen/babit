@@ -31,6 +31,7 @@ const OTA_FQBN = "esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=min_spiffs";
 const DEFAULT_OTA_URL = "https://ota.bato.tw";
 const crypto = require("crypto");
 const fs = require("fs"), path = require("path");
+const dns = require("dns"), net = require("net"), http = require("http"), https = require("https");
 
 // 4 MB flash 的分割（兩段式）。NVS 的位置不能動：燈板存的 Wi-Fi 在那裡。coredump 照原本的分割表留在最後 64 KB
 // （核心預設把當機紀錄寫進 flash，沒有這個分割開機會印錯誤）。沒有 SPIFFS：專案沒用到。
@@ -244,12 +245,104 @@ function lockerError(status, body, typed) {
   if ((status === 429 || status === 503) && why) return why;
   return `置物櫃回 ${status}${why ? "：" + why : ""}`;
 }
-const unreachable = (e) => "連不上置物櫃（" + ((e && (e.cause && e.cause.code || e.message)) || "網路") + "）：電腦有連網嗎？";
+// 錯誤的代號：fetch 丟的是 TypeError("fetch failed")、真正的原因（ENOTFOUND 之類）在 cause；http(s).request 丟的直接帶 code
+const errCode = (e) => (e && ((e.cause && e.cause.code) || e.code)) || "";
+const whyOf = (e) => errCode(e) || (e && e.message) || "網路";
+const unreachable = (e) => "連不上置物櫃（" + whyOf(e) + "）：電腦有連網嗎？";
+
+// 備用 DNS（2026-12-18）：場地的路由器 DNS 時好時壞（查到一半逾時，Windows 回 ENOTFOUND），電腦明明有網路卻「連不上置物櫃」，
+// 路由器又是場地的、不能改。系統查不到網址時，改問公用 DNS（Google 8.8.8.8、Cloudflare 1.1.1.1）拿到位址，
+// 照樣用網址名稱做 HTTPS（憑證照樣驗）。查到之後 5 分鐘內同一個網址直接走公用 DNS（工具頁每秒問一次進度，不用每次先等系統的 DNS 逾時）；
+// 公用 DNS 也查不到（有的學校擋外面的 DNS）就回到系統的，錯誤照原本的報（ENOTFOUND）。
+// 只管有點的網址名稱：IP、localhost、docker 的服務名（雲端版的 ota-relay）照舊。燈板那一側的備用 DNS 在 BatoPixel.h（bp_ota_dns_slot）
+const PUBLIC_DNS = ["8.8.8.8", "1.1.1.1"];
+const DNS_STICKY_MS = 5 * 60 * 1000;
+const DNS_FAIL = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_FAIL", "EAI_NONAME"]);
+const fallbackHost = (h) => !!h && h.includes(".") && !net.isIP(h) && h !== "localhost" && !h.endsWith(".localhost");
+
+// 給 net／tls 用的 lookup（跟 dns.lookup 同一個樣子）：問 servers。查不到的錯誤標 bpLookup，呼叫的人才分得出是「查不到」還是「連不上」
+function publicLookup(servers) {
+  const r = new dns.promises.Resolver({ timeout: 2000, tries: 1 });
+  r.setServers(servers);
+  const find = async (host, family) => {
+    let err = null;
+    if (family !== 6) {
+      try { const a = await r.resolve4(host); if (a.length) return a.map((address) => ({ address, family: 4 })); } catch (e) { err = e; }
+      // 公用 DNS 本身問不到（逾時、被擋）：不再問 IPv6，免得多等一輪
+      if (family === 4 || (err && !["ENODATA", "ENOTFOUND"].includes(err.code))) throw err || Object.assign(new Error("沒有 IPv4 位址"), { code: "ENODATA" });
+    }
+    const a6 = await r.resolve6(host);
+    if (!a6.length) throw Object.assign(new Error("沒有位址"), { code: "ENODATA" });
+    return a6.map((address) => ({ address, family: 6 }));
+  };
+  return (host, options, cb) => {
+    if (typeof options === "function") { cb = options; options = {}; }
+    const o = typeof options === "number" ? { family: options } : (options || {});
+    find(host, o.family === 4 || o.family === 6 ? o.family : 0).then(
+      (list) => (o.all ? cb(null, list) : cb(null, list[0].address, list[0].family)),
+      (e) => cb(Object.assign(e instanceof Error ? e : new Error(String(e)), { bpLookup: true })));
+  };
+}
+
+// 用指定的 lookup 送一個請求，回 fetch 的 Response（只用到 method、headers、body、signal，跟這個檔案裡的 fetch 一樣）
+function requestWith(lookup, url, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const b = opts.body;
+    if (b != null && typeof b !== "string" && !(b instanceof Uint8Array)) return reject(new Error("備用 DNS 的請求只收字串或位元組"));
+    const body = b == null ? null : Buffer.from(b);
+    const headers = Object.assign({}, opts.headers || {});
+    if (body && !Object.keys(headers).some((k) => k.toLowerCase() === "content-length")) headers["Content-Length"] = String(body.length);
+    let req;
+    try {
+      req = (u.protocol === "https:" ? https : http).request(u, { method: opts.method || "GET", headers, lookup, signal: opts.signal, agent: false }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("error", reject);
+        res.on("end", () => {
+          try {
+            const h = new Headers();
+            for (const [k, v] of Object.entries(res.headers)) if (v != null) h.set(k, Array.isArray(v) ? v.join(", ") : String(v));
+            const empty = [101, 204, 205, 304].includes(res.statusCode);
+            resolve(new Response(empty ? null : Buffer.concat(chunks), { status: res.statusCode, statusText: res.statusMessage || "", headers: h }));
+          } catch (e) { reject(e); }
+        });
+      });
+    } catch (e) { return reject(e); }
+    req.on("error", reject);
+    req.end(body || undefined);
+  });
+}
+
+// 把 fetch 包一層：系統的 DNS 查不到網址時改走公用 DNS（見上面「備用 DNS」）。servers、stickyMs、now、request 給測試換
+function withDnsFallback(fetchImpl, { servers = PUBLIC_DNS, stickyMs = DNS_STICKY_MS, now = Date.now, request = requestWith } = {}) {
+  const lookup = publicLookup(servers);
+  const until = new Map();                     // 網址名稱 → 這個時間之前直接走公用 DNS
+  return async function fetchWithFallback(url, opts = {}) {
+    let host = "";
+    try { host = new URL(url).hostname; } catch (_) {}
+    if (!fallbackHost(host)) return fetchImpl(url, opts);
+    if (now() < (until.get(host) || 0)) {
+      try { return await request(lookup, url, opts); }
+      catch (e) { if (!e || !e.bpLookup) throw e; until.delete(host); }   // 公用 DNS 也查不到了：回到系統的
+    }
+    try { return await fetchImpl(url, opts); }
+    catch (e) {
+      if (!DNS_FAIL.has(errCode(e))) throw e;
+      let r;
+      try { r = await request(lookup, url, opts); }
+      catch (e2) { throw e2 && e2.bpLookup ? e : e2; }               // 公用 DNS 也查不到：報原本的錯（ENOTFOUND）
+      until.set(host, now() + stickyMs);
+      return r;
+    }
+  };
+}
 
 // compileApp(code, client) → Promise：編譯站用無線版設定編好的結果；成功時帶 app（sketch.ino.bin 的內容）
 // askCode：能不能從工具頁輸入代碼（雲端版 false：代碼在主機上）；saveCode(code)：代碼對了寫進 local/ota_code.txt
 // stationId：編譯站編號（loadStationId），有就放在 X-Babit-Station
-function createOta({ config, compileApp, fetch = globalThis.fetch, askCode = false, saveCode = () => {}, stationId = "" }) {
+// fetch 沒給就用 globalThis.fetch 加上備用 DNS（withDnsFallback）；測試給假的 fetch
+function createOta({ config, compileApp, fetch = withDnsFallback(globalThis.fetch), askCode = false, saveCode = () => {}, stationId = "" }) {
   // 請求送到哪裡：有轉送站（config.via，雲端版）就送它，不然直接送置物櫃。燈板看到的網址（config.url）不受影響
   const base = config ? (config.via || config.url) : null;
   const withStation = (h) => (stationId ? Object.assign(h, { [STATION_HEADER]: stationId }) : h);
@@ -291,7 +384,7 @@ function createOta({ config, compileApp, fetch = globalThis.fetch, askCode = fal
     try {
       res = await fetch(base + "/ota/0000/status", { headers: withStation({ "X-Babit-Code": c }), signal: AbortSignal.timeout(15000) });
       try { body = await res.json(); } catch (_) {}
-    } catch (e) { return { ok: false, error: "連不上置物櫃，代碼還沒存（" + ((e && (e.cause && e.cause.code || e.message)) || "網路") + "）：電腦有連網嗎？" }; }
+    } catch (e) { return { ok: false, error: "連不上置物櫃，代碼還沒存（" + whyOf(e) + "）：電腦有連網嗎？" }; }
     if (res.status === 401) return { ok: false, error: "代碼不對，請跟老師確認" };
     if (res.status !== 200) {
       const why = body && typeof body.error === "string" ? body.error : "";
@@ -319,6 +412,6 @@ function createOta({ config, compileApp, fetch = globalThis.fetch, askCode = fal
 }
 
 module.exports = { OTA_FQBN, DEFAULT_OTA_URL, parseEnvFile, loadOtaConfig, normCode, localCodeOf, configHeader, validPair, createOta,
-                   STATION_HEADER, validStationId, loadStationId,
+                   STATION_HEADER, validStationId, loadStationId, PUBLIC_DNS, withDnsFallback, publicLookup,
                    LAYOUT, MERGED_APP_OFFSET, PARTITIONS_CSV, APP_HEADER, appHeader, updaterSketch, usbImage, appTooBig,
                    updaterKey, bundledUpdater, BUNDLE_MANIFEST, trimFF };

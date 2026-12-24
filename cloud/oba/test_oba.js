@@ -21,10 +21,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const seen = [];          // 收到的 { headers, body }
 const script = [];        // 每一項 { status, body, delay }
 const message = (text, extra = {}) => Object.assign({
-  id: "msg_test", type: "message", role: "assistant", model: "claude-opus-5-5",
+  id: "msg_test", type: "message", role: "assistant", model: "claude-sonnet-5-6",
   content: [{ type: "thinking", thinking: "", signature: "sig" }, { type: "text", text }],
   stop_reason: "end_turn", stop_sequence: null, stop_details: null,
-  usage: { input_tokens: 3000, output_tokens: 4000, cache_creation_input_tokens: 0, cache_read_input_tokens: 10000 },
+  usage: { input_tokens: 6000, output_tokens: 8000, cache_creation_input_tokens: 0, cache_read_input_tokens: 20000 },
 }, extra);
 const ok = (reply, code) => ({ status: 200, body: message(JSON.stringify({ reply, code })) });
 const apiError = (status, type, msg) => ({ status, body: { type: "error", error: { type, message: msg } } });
@@ -122,14 +122,14 @@ const BASE = { message: "做一個放煙火", code: CODE16, size: 16 };
       history: [{ role: "user", text: "先做彩虹" }, { role: "assistant", text: "好了，旋鈕調速度。" }],
     }));
     say(r.status === 200 && r.json.ok === true && r.json.reply.startsWith("做好了") && r.json.code === NEW_CODE, "回給工具頁：一兩句話＋完整的程式");
-    say(typeof r.json.usd === "number" && Math.abs(r.json.usd - (3000 * 4 + 4000 * 20 + 10000 * 0.2) / 1e6) < 1e-9, `照用量算這次花多少錢：US$${r.json.usd}`);
+    say(typeof r.json.usd === "number" && Math.abs(r.json.usd - (6000 * 2 + 8000 * 10 + 20000 * 0.1) / 1e6) < 1e-9, `照用量算這次花多少錢：US$${r.json.usd}`);
     const q = seen[seen.length - 1], b = q.body || {};
-    say(q.path.startsWith("/v1/messages") && b.model === "claude-opus-5-5", "模型是 claude-opus-5-5（" + b.model + "）");
+    say(q.path.startsWith("/v1/messages") && b.model === "claude-sonnet-5-6", "模型是 claude-sonnet-5-6（" + b.model + "）");
     // SDK 1.x 把金鑰放在 Authorization: Bearer（舊版是 x-api-key），兩種都算
     say(q.headers["x-api-key"] === "sk-test" || q.headers.authorization === "Bearer sk-test", "金鑰放在標頭裡送出（工具頁拿不到）");
     say(b.output_config && b.output_config.effort === "medium" && b.output_config.format && b.output_config.format.type === "json_schema" &&
         JSON.stringify(b.output_config.format.schema.required) === JSON.stringify(["reply", "code"]), "結構化輸出 reply＋code，effort 寫明 medium");
-    say(!("thinking" in b) && !("temperature" in b) && !("tool_choice" in b), "沒送 thinking、temperature、tool_choice（Opus 5.5 不收）");
+    say(!("thinking" in b) && !("temperature" in b) && !("tool_choice" in b), "沒送 thinking、temperature、tool_choice（Sonnet 5.6 不收）");
     const sys = Array.isArray(b.system) ? b.system : [];
     const guide = fs.readFileSync(GUIDE, "utf8");
     say(sys.length === 2 && /歐巴助教/.test(sys[0].text) && sys[1].text.includes(guide.slice(0, 200)) && sys[1].cache_control && sys[1].cache_control.type === "ephemeral",
@@ -169,6 +169,9 @@ const BASE = { message: "做一個放煙火", code: CODE16, size: 16 };
     script.push({ status: 200, body: message("這不是 JSON") });
     r = await ask(BASE);
     say(r.json.ok === false && /再問一次/.test(r.json.error), "回來的不是約定的格式：請學員再問一次（" + r.json.error + "）");
+    script.push({ status: 200, body: message(JSON.stringify({ reply: "寫到一半", code: NEW_CODE }), { stop_reason: "schema_enforcement_failed" }) });
+    r = await ask(BASE);
+    say(r.json.ok === false && !r.json.code && /再問一次/.test(r.json.error), "Claude 說格式沒對上（schema_enforcement_failed）：不用那份程式，請學員再問一次");
 
     console.log("── 同一個人一次一個請求");
     script.push(Object.assign(ok("第一個。", NEW_CODE), { delay: 1200 }), ok("別人的。", NEW_CODE));

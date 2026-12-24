@@ -763,7 +763,7 @@ function obaRequest(method, p, headers, body, cb) {
     });
     up.on("error", () => finish(null, 502));
   });
-  r.on("timeout", () => r.destroy(new Error("歐巴助教太久沒有回應")));
+  r.on("timeout", () => r.destroy(new Error("歐巴太久沒有回應")));
   r.on("error", () => finish(null, 502));
   if (body != null) r.write(body);
   r.end();
@@ -774,7 +774,7 @@ function obaStatus(res) {
 }
 function obaChat(req, res) {
   readBodyRaw(req, 256 * 1024, (buf) => {
-    if (!OBA_URL) { json(res, { ok: false, error: "歐巴助教沒有開，請找老師" }); return; }
+    if (!OBA_URL) { json(res, { ok: false, error: "歐巴沒有開，請找老師" }); return; }
     if (!buf) { json(res, { ok: false, error: "送來的內容太大" }, 413); return; }
     let beat = null;
     if (BEAT_MS) {
@@ -786,7 +786,7 @@ function obaChat(req, res) {
     const headers = { "Content-Type": "application/json; charset=utf-8", "Content-Length": buf.length };
     if (typeof req.headers["x-babit-client"] === "string") headers["x-babit-client"] = req.headers["x-babit-client"];
     obaRequest("POST", "/chat", headers, buf, (j, status) => {
-      const r = j || { ok: false, error: "連不上歐巴助教，等一下再問一次（還是不行就找老師）" };
+      const r = j || { ok: false, error: "連不上歐巴，等一下再問一次（還是不行就找老師）" };
       if (beat) { clearInterval(beat); res.end(JSON.stringify(r)); }
       else json(res, r, j ? status : 502);
     });

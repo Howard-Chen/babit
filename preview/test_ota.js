@@ -29,7 +29,7 @@ function build(panel) {
   const exports = ["_malloc", "_free", "_t_fb", "_t_w", "_t_crc32", "_t_pair", "_t_draw", "_t_parse_wifi", "_t_net_ssid", "_t_net_pass",
     "_t_wifi_err", "_t_parse_meta", "_t_meta_ready", "_t_meta_seq", "_t_meta_size", "_t_meta_sha", "_t_reason_kind", "_t_hex_eq",
     "_t_pick", "_t_progress_json", "_t_cmd", "_t_cmd_reply", "_t_cmd_count", "_t_cmd_ssid", "_t_cmd_pass",
-    "_t_chip", "_t_pair_cmd", "_t_pair_got", "_t_pair_reply"];
+    "_t_chip", "_t_pair_cmd", "_t_pair_got", "_t_pair_reply", "_t_dns_slot", "_t_dns_slots"];
   execFileSync(TOOLS.python, [TOOLS.emcc, path.join(__dirname, "ota_harness.cpp"), "-I", FW, "-O1", "-DPANEL=" + panel,
     "-sMODULARIZE=1", "-sEXPORT_NAME=createOta", "-sSINGLE_FILE=1", "-sENVIRONMENT=node",
     "-sEXPORTED_FUNCTIONS=" + exports.join(","),
@@ -297,9 +297,31 @@ async function run(panel) {
       [a, b, r, o].forEach((q) => m._free(q));
       return got;
     };
-    const g = pick(["A", "B", "C"], [["B", -70], ["X", -40], ["A", -60], ["B", -50]]);
-    say(JSON.stringify(g) === "[1,0]", `挑要連哪一組：只挑附近有的、訊號強的先、同名的只算一次（${JSON.stringify(g)}）`);
+    // 2026-12-24 巴特定：照存的順序，不照訊號（熱點存第一組，平常不開；場地的 Wi-Fi 不行時開熱點、請大家重開燈板）
+    const g = pick(["A", "B", "C"], [["B", -50], ["X", -40], ["A", -80], ["B", -70]]);
+    say(JSON.stringify(g) === "[0,1]", `挑要連哪一組：只挑附近有的、存在前面的先（A 訊號比較弱也先連）、同名的只算一次（${JSON.stringify(g)}）`);
     say(pick(["A"], [["X", -40]]).length === 0 && pick([], [["X", -40]]).length === 0, "挑要連哪一組：附近都沒有存好的 → 0 組");
+  }
+  {
+    // 備用 DNS（2026-12-18）：公用 DNS 接在路由器給的後面，中間不能空（lwIP 下一格空的就不換）
+    const ip = (s) => s.split(".").reduce((v, b, i) => (v + Number(b) * 2 ** (8 * i)) >>> 0, 0);   // 跟 IPAddress 轉成 uint32 一樣（位元組照網路順序）
+    const PUB = [ip("8.8.8.8"), ip("1.1.1.1")], ROUTER = ip("192.168.11.1"), R2 = ip("168.95.1.1"), V6 = 0xffffffff;
+    const slot = (cur) => {
+      const c = m._malloc(12), p = m._malloc(8);
+      m.HEAP32.set(cur, c >> 2);                 // Int32Array 會把 uint32 繞成負數，位元一樣
+      m.HEAP32.set(PUB, p >> 2);
+      const r = m._t_dns_slot(c, p, 2);
+      m._free(c); m._free(p);
+      return r;
+    };
+    say(m._t_dns_slots() === 3, "備用 DNS：3 格（ESP32 的 lwIP DNS_MAX_SERVERS）");
+    say(slot([ROUTER, 0, 0]) === 1, "路由器給一個：公用的從第 2 格開始放（8.8.8.8、1.1.1.1）");
+    say(slot([ROUTER, R2, 0]) === 2, "路由器給兩個：公用的放第 3 格");
+    say(slot([ROUTER, R2, ip("8.8.4.4")]) === 3, "路由器給滿三個：不放");
+    say(slot([0, 0, 0]) === 0, "路由器沒給 DNS：公用的從第 1 格放");
+    say(slot([ROUTER, PUB[0], PUB[1]]) === 1 && slot([ROUTER, R2, PUB[0]]) === 2, "上一次放的公用 DNS 還在（換了一組 Wi-Fi）：從那一格重新放，不會重複");
+    say(slot([PUB[0], PUB[1], 0]) === 0, "前一組 Wi-Fi 留下來、這次路由器沒給：整個重新放");
+    say(slot([V6, 0, 0]) === 1, "第 1 格是 IPv6（非 0）：照留");
   }
   {
     const pj = (st, pct, err) => { const e = str(err), o = m._malloc(200); const n = m._t_progress_json(st, pct, e, o, 200); const s = m.UTF8ToString(o); m._free(e); m._free(o); return [n, s]; };

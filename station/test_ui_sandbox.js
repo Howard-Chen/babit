@@ -220,7 +220,7 @@ function fakeModule(mode) {
     say(toneBars > 0, `測試音 → 沙箱：頻段有長起來（${toneBars} 段）`);
     await page.click("#tone");
 
-    const ninja = path.join(EX, "16x16", "4_遊戲", "03_忍者對決.ino");
+    const ninja = path.join(EX, "16x16", "4_遊戲", "02_忍者對決.ino");
     await runCode(fs.readFileSync(ninja, "utf8"));
     // 一聲只有幾格（0.05 秒）：在頁面裡每一格記下最高的頻率。按鈕按下去會「嗶」（準備好了），四顆都按
     await page.evaluate(() => { window.__maxHz = 0; (function f() { window.__maxHz = Math.max(window.__maxHz, window.__bpBuzz.hz); requestAnimationFrame(f); })(); });

@@ -33,8 +33,10 @@ const oba = http.createServer((req, res) => {
     let body = null;
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (_) {}
     seen.push({ oba: req.headers["x-babit-oba"], client: req.headers["x-babit-client"], body });
-    if (!obaOn) { send({ ok: false, off: true, error: "歐巴助教現在沒有開（上課時老師才會打開），請找老師" }); return; }
-    send(script.shift() || { ok: false, error: "劇本沒有寫到這一步" });
+    if (!obaOn) { send({ ok: false, off: true, error: "歐巴現在沒有開（上課時老師才會打開），請找老師" }); return; }
+    const next = script.shift() || { ok: false, error: "劇本沒有寫到這一步" };
+    const { delay = 0, ...o } = next;                 // delay：假裝歐巴想了這麼久（毫秒）
+    setTimeout(() => send(o), delay);
   });
 });
 const alive = (port) => new Promise((resolve) => {
@@ -184,19 +186,32 @@ const alive = (port) => new Promise((resolve) => {
     q = seen[seen.length - 1].body || {};
     say(q.code === NEWONE && q.history.length === 2, "之後就照目前的程式接著改");
 
+    console.log("── 等歐巴的時候：看得出還在想（巴特 2026-12-24）");
+    const waitText = () => p.$$eval("#obalog .bub.wait", (els) => els.map((e) => e.textContent));
+    script.push({ ok: true, reply: "想好了。", code: "", usd: 0.1, delay: 3600 });
+    await say1(p, "想久一點");
+    await sleep(300);
+    const w0 = await waitText();
+    await sleep(2300);
+    const w1 = await waitText();
+    say(w0.length === 1 && w0[0] === "歐巴想了 0 秒，通常要一分鐘" && w1.length === 1 && w1[0] === "歐巴想了 2 秒，通常要一分鐘", "秒數一直往上加：「" + w0 + "」→「" + w1 + "」");
+    await waitIdle(p);
+    await sleep(1200);
+    say((await waitText()).length === 0, "回答來了：等待那一行收掉");
+
     console.log("── 這堂課的額度用完了");
     const before2 = await editor(p);
-    script.push({ ok: false, budget: true, error: "這堂課歐巴助教的額度用完了，請找老師。寫程式、執行、上傳到燈板都照常可以用" });
+    script.push({ ok: false, budget: true, error: "這堂課歐巴的額度用完了，請找老師。寫程式、執行、上傳到燈板都照常可以用" });
     await say1(p, "再大一點");
     await waitIdle(p);
-    say((await bubbles(p)).some((b) => /^err：這堂課歐巴助教的額度用完了/.test(b)) && (await editor(p)) === before2, "那句話用紅字顯示在對話裡，編輯區不動");
+    say((await bubbles(p)).some((b) => /^err：這堂課歐巴的額度用完了/.test(b)) && (await editor(p)) === before2, "那句話用紅字顯示在對話裡，編輯區不動");
     say(!B.dialogs.some((d) => /歐巴代碼/.test(d)), "從頭到尾沒有問歐巴代碼");
 
     console.log("── 老師關掉歐巴助教（下課）");
     obaOn = false;
     await say1(p, "還在嗎");
     await waitIdle(p);
-    say((await bubbles(p)).some((b) => /^err：歐巴助教現在沒有開/.test(b)), "問了：對話裡說歐巴助教沒有開");
+    say((await bubbles(p)).some((b) => /^err：歐巴現在沒有開/.test(b)), "問了：對話裡說歐巴助教沒有開");
     await visible(p);
     await p.waitForFunction(() => document.getElementById("tabs").hidden, { timeout: 10000 }).catch(() => {});
     say(!(await shown(p, "#tabs")) && (await shown(p, "#code")), "切回這個分頁（visibilitychange）時重新問：分頁收起來，回到程式區");
