@@ -163,10 +163,10 @@ const OBA_CODE = prog("歐巴改的", "  dot(3, 3, BLUE);");
         && await before(p, "#aiguide", "#save") && await before(p, "#save", "#exexport") && !(await p.$("#codepanel button"))
         && (await p.$eval("#workbar button", (el) => el.id)) === "aiguide",
         "右上角那一排：「複製給 AI 的說明」排最前面（介面修改需求 13），再來存檔鈕、「匯出 Arduino 資料夾」；程式區下面不再有按鈕");
-    // 介面修改需求 8：範例只分「內建範例」和「我的範例」，不再分基本／感測器／聖誕
+    // 介面修改需求 8：範例只分「內建範例」和「我的範例」，不再分基本／感測器／聖誕；中間一塊「多人派對遊戲」（8×8 是 2026-12-24、16×16 是 2026-12-25 加的）
     const glabels = await p.$$eval(".glabel", (els) => els.map((e) => e.textContent));
-    say(glabels[0] === "內建範例" && glabels.every((l) => l === "內建範例" || l === "我的範例") && glabels.filter((l) => l === "內建範例").length === 1,
-        "範例只分「內建範例」「我的範例」（" + glabels.join("、") + "）");
+    say(JSON.stringify(glabels.filter((l) => l !== "我的範例")) === JSON.stringify(["內建範例", "多人派對遊戲"]) && glabels.indexOf("我的範例") !== 0 && glabels.indexOf("我的範例") !== 1,
+        "16×16 的範例分「內建範例」「多人派對遊戲」「我的範例」（" + glabels.join("、") + "）");
     say(/複製給 AI 的說明/.test(await text(p, "#aiguide")) && /匯出 Arduino 資料夾/.test(await text(p, "#exexport")), "兩顆的字照 PRD");
     const lit = await text(p, ".card.on .cname");
     say(lit && (await text(p, "#workname")) === lit && await inside(p, "#workname", "#tabhead"), `分頁列右邊是目前作品的名稱（${await text(p, "#workname")}）`);
@@ -586,6 +586,11 @@ const OBA_CODE = prog("歐巴改的", "  dot(3, 3, BLUE);");
     await P8.page.evaluate(() => document.querySelector("#cards .gfold").click());
     say((await groups(P8.page))[1][1] === gd[1][1], "電腦版：點名稱也不會摺");
     await shot(P8.page, "desktop-1400-8x8");
+    await P8.page.click("#sz16"); await sleep(800);
+    const gd16 = await groups(P8.page);
+    say(gd16[1][0] === "多人派對遊戲" && gd16[1][1] === 5 && gd16[1][2] === 5, "電腦版 16×16：多人派對遊戲五款直接攤開（" + JSON.stringify(gd16) + "）");
+    say((await cut(P8.page)).length === 0, "電腦版 16×16：名稱都顯示完整" + ((await cut(P8.page)).length ? "（被切掉的：" + (await cut(P8.page)).join("、") + "）" : ""));
+    await shot(P8.page, "desktop-1400-16x16");
 
     console.log("── 雲端版、歐巴助教沒開（電腦版）");
     const E = await open({ cloud: true, oba: false, hash: "#c=abc" });
