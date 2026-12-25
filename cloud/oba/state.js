@@ -1,12 +1,12 @@
 // 歐巴助教的開關與每堂課額度（巴特 2026-12-06 定；規格在 vault「PRD_巴比特線上版改版_歐巴助教與手機版」）：
-// - 上課時巴特把歐巴助教打開、下課關掉（桌面兩個批次檔 dev/oba_on.bat、oba_off.bat → ssh 到主機 → node switch.js on／off）；
+// - 上課時巴特把歐巴助教打開、下課關掉（Babit 控制台 dev/cloud-console → ssh 到主機 → node switch.js on／off）；
 //   編譯站可以一直開著，歐巴助教只有打開的時候能用
 // - 忘了關的話打開 10 小時後自動關（蓋住一整天八小時的課）；主機關機再開也算關掉（開機代號不同）
 // - 打開到關掉算一堂課：每次打開花費從 0 算起；到每堂課的上限（主機設定檔 BABIT_OBA_BUDGET_USD，沒填就是 15）就不再問 Claude
 // 狀態存在一個小 JSON 檔（容器裡的 /data/state.json，掛在 docker 的 volume 上，重新部署、容器重開都還在）：
 //   { on, openedAt（毫秒）, boot（打開時主機的開機代號）, spent（這堂課花了多少 US$）, budget（老師改過的每堂課上限，沒改過是 0） }
 // 歐巴助教每個請求都重新讀這個檔，所以開關、改上限都不用重開容器。
-// 本機控制台（dev/oba-console，巴特 2026-12-10）另外用到同一個資料夾的兩個檔：
+// Babit 控制台（dev/cloud-console）另外用到同一個資料夾的兩個檔：
 //   sessions.jsonl  每次打開、關掉、改上限記一行 { t, ev: on｜off｜budget, s（那一堂課打開的時間）, budget?, spent? }，分出以前各堂課
 //   id              這份資料的代號（第一次用到時產生）：主機刪掉重建＝新的代號，本機的備份才分得出新舊
 const fs = require("fs"), path = require("path"), crypto = require("crypto");

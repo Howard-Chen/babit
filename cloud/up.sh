@@ -20,7 +20,7 @@ echo "── 建映像 babit-oba:$ver（歐巴助教）"
 docker build -f cloud/oba/Dockerfile -t "babit-oba:$ver" .
 if grep -Eq '^BABIT_CLAUDE_KEY=.+' cloud/.env; then
   budget=$(sed -n 's/^BABIT_OBA_BUDGET_USD=\([0-9.]*\).*/\1/p' cloud/.env); budget=${budget:-15}
-  echo "   歐巴助教：有填金鑰。上課時按桌面的 Babit Oba ON 打開、下課按 Babit Oba OFF（每堂課上限 US\$$budget）"
+  echo "   歐巴助教：有填金鑰。上課時在 Babit 控制台打開（每堂課上限 US\$$budget）"
 else
   echo "   歐巴助教：cloud/.env 的 BABIT_CLAUDE_KEY 沒填，這次不開（工具頁不會出現歐巴助教）"
 fi

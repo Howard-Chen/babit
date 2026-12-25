@@ -5,14 +5,14 @@
 //   2. 學員執行那個範例時，從預覽畫面第一次亮起來開始每 0.1 秒拍一格、拍滿 28 格，換成這張（存起來，下次直接用）
 //   3. 只有自動算出的是全黑才換：自動縮圖有畫面的不動
 //   4. 只有編輯區的程式跟存起來的範例一字不差時才拍：改了還沒存，跑的是另一份程式，不拿來當這個範例的縮圖
-// 第一部分自己開一個開發版的編譯站（8929，範例存在編譯站的資料夾）；第二部分開一個雲端模式的編譯站（8919，範例存在瀏覽器的 IndexedDB）。
+// 第一部分自己開一個開發版的編譯站（8917，範例存在編譯站的資料夾）；第二部分開一個雲端模式的編譯站（8919，範例存在瀏覽器的 IndexedDB）。
 // 不用先啟動編譯站；電腦要有工具鏈。puppeteer 的來源跟 test_ui.js 一樣。
 const { createRequire } = require("module");
 const fs = require("fs"), path = require("path"), os = require("os"), http = require("http");
 const { spawn } = require("child_process");
 const puppeteer = createRequire(process.env.BATOPIXEL_PUPPETEER || "D:/CSH/Design/package.json")("puppeteer");
 
-const PORT = Number(process.env.BATOPIXEL_THUMB_RUN_PORT) || 8929, CPORT = Number(process.env.BATOPIXEL_THUMB_RUN_CLOUD_PORT) || 8919;
+const PORT = Number(process.env.BATOPIXEL_THUMB_RUN_PORT) || 8917, CPORT = Number(process.env.BATOPIXEL_THUMB_RUN_CLOUD_PORT) || 8919;
 const STATION = "http://127.0.0.1:" + PORT, CLOUD = "http://127.0.0.1:" + CPORT, CODE = "縮圖abc123";
 const MY16 = path.join(__dirname, "..", "examples", "16x16", "我的範例");
 const TH = "縮圖執行測試";

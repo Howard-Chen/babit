@@ -216,9 +216,9 @@ const alive = () => new Promise((resolve) => {
       await page.reload({ waitUntil: "load" });
       await page.waitForFunction(() => !document.getElementById("ota").hidden, { timeout: 30000 }).catch(() => {});
       say((await text("#pair")) === "燈板 4827" && await shown("#pairx") && !(await shown("#pairnext")), "舊版只記一個號碼的瀏覽器：那一塊照樣在、可以忘掉");
-      for (const v of ["1001", "1002", "1003", "1004", "1005", "1006", "1007", "1008"]) await addPair(v);
-      const p9 = await pairs();
-      say(p9.length === 8 && p9[0] === "1001" && p9[7] === "1008" && (await text("#pair")) === "燈板 1008", "最多記 8 塊：再多就擠掉最早的（" + JSON.stringify(p9) + "）");
+      for (let v = 1001; v <= 1012; v++) await addPair(String(v));
+      const p13 = await pairs();
+      say(p13.length === 13 && p13[0] === "4827" && p13[12] === "1012" && (await text("#pair")) === "燈板 1012", "記幾塊都可以，不會擠掉最早的（" + JSON.stringify(p13) + "）");
     }
 
     console.log("── 分段寫的函式（頁面裡的同一份）");

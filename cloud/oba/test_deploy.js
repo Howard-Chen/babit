@@ -1,7 +1,6 @@
 // 歐巴助教的部署檔與開關批次檔（靜態檢查，不連主機）：node cloud/oba/test_deploy.js
 // - compose／env.example／up.sh／Dockerfile：沒有歐巴代碼；每堂課上限的欄位（沒填 15）；狀態檔放在 volume；開關的程式有進映像
-// - dev/oba_on.bat、oba_off.bat：純 ASCII＋CRLF（cp950 的 cmd 才不會讀錯）；用 ssh 連主機、在歐巴助教的容器裡跑 switch.js；
-//   goto 都有對應的標籤；不建桌面捷徑
+// - 開關都在 Babit 控制台（dev/cloud-console）：啟動檔純 ASCII＋CRLF（cp950 的 cmd 才不會讀錯）、goto 都有標籤，舊的批次檔不留
 const fs = require("fs"), path = require("path");
 const ROOT = path.join(__dirname, "..", "..");
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
@@ -22,7 +21,7 @@ try {
   say(/OBA_LOG_DIR:\s*\/data\/log/.test(compose), "compose：問答紀錄寫在 /data/log（PRD：留下學員問了什麼）");
   say(/COPY[^\n]*state\.js/.test(docker) && /COPY[^\n]*switch\.js/.test(docker), "Dockerfile：state.js、switch.js 有進映像");
   say(/chown[^\n]*node[^\n]*\/data/.test(docker), "Dockerfile：/data 交給 node 使用者（不用 root 跑也寫得進去）");
-  say(/Babit Oba ON/.test(upSh) && !/BABIT_OBA_CODE/.test(upSh), "up.sh：提醒上課時用 Babit Oba ON 打開");
+  say(/Babit 控制台/.test(upSh) && !/BABIT_OBA_CODE/.test(upSh), "up.sh：提醒上課時在 Babit 控制台打開");
 
   console.log("── 無線上傳經轉送站（ota-relay，2026-12-10）");
   // compose 的一個服務：從「  名稱:」到下一個同層的服務（或下一個最上層的段落）
@@ -48,28 +47,16 @@ try {
   say(/BABIT_OTA_CODE/.test(upSh) && /無線上傳/.test(upSh) && !/(sed|cut|awk|cat)[^\n]*BABIT_OTA_CODE/.test(upSh) && !/\$\{?BABIT_OTA_CODE/.test(upSh),
       "up.sh：印無線上傳有沒有開，不讀出、不印代碼");
 
-  console.log("── 開關批次檔（dev/oba_on.bat、oba_off.bat）");
-  for (const [name, cmd] of [["oba_on.bat", "on"], ["oba_off.bat", "off"]]) {
-    const p = path.join(ROOT, "dev", name);
-    if (!fs.existsSync(p)) { say(false, name + " 不在 dev/"); continue; }
-    const buf = fs.readFileSync(p), text = buf.toString("latin1");
-    say(buf.every((b) => b < 0x80), name + "：純 ASCII");
-    const lines = text.split("\n");
-    say(lines.slice(0, -1).every((l) => l.endsWith("\r")) && text.endsWith("\r\n"), name + "：每一行都是 CRLF");
-    say(new RegExp("node switch\\.js " + cmd + "\\b").test(text), name + `：在容器裡跑 node switch.js ${cmd}`);
-    say(/label=com\.docker\.compose\.service=oba/.test(text), name + "：用 compose 的服務名找歐巴助教的容器（不寫死部署資料夾）");
-    say(/babit_gcp/.test(text) && /BatchMode=yes/.test(text), name + "：ssh 用 ~/.ssh/babit_gcp、不會停下來問密碼");
-    say(/natIP/.test(text) && /compute instances describe/.test(text), name + "：每次問 gcloud 主機現在的對外 IP（重開機 IP 會換）");
+  console.log("── 開關都在 Babit 控制台（dev/cloud-console），舊的批次檔拿掉（巴特 2026-12-25 統整）");
+  for (const f of ["cloud_on.bat", "cloud_off.bat", "oba_on.bat", "oba_off.bat", "oba_console.bat"]) say(!fs.existsSync(path.join(ROOT, "dev", f)), "dev/" + f + " 不在了");
+  for (const f of ["babit_console.bat", "install_console.bat", "install_console.ps1"]) {
+    const buf = fs.readFileSync(path.join(ROOT, "dev", f)), text = buf.toString("latin1");
+    say(buf.every((x) => x < 0x80) && text.split("\n").slice(0, -1).every((l) => l.endsWith("\r")), "dev/" + f + "：純 ASCII、每一行都是 CRLF");
+    if (!f.endsWith(".bat")) continue;
     const labels = new Set((text.match(/^:(\w+)/gm) || []).map((l) => l.slice(1).toLowerCase()));
     const gotos = (text.match(/goto\s+:?(\w+)/gi) || []).map((g) => g.replace(/goto\s+:?/i, "").toLowerCase()).filter((g) => g !== "eof");
-    const missing = gotos.filter((g) => !labels.has(g));
-    say(!missing.length, name + "：goto 都有對應的標籤" + (missing.length ? "（少了 " + missing.join("、") + "）" : ""));
-    say(!/\.lnk|WScript\.Shell|Desktop/i.test(text), name + "：不建桌面捷徑");
+    say(gotos.every((g) => labels.has(g)), "dev/" + f + "：goto 都有對應的標籤");
   }
-  const on = fs.existsSync(path.join(ROOT, "dev", "oba_on.bat")) ? read("dev/oba_on.bat") : "";
-  const off = fs.existsSync(path.join(ROOT, "dev", "oba_off.bat")) ? read("dev/oba_off.bat") : "";
-  say(/cloud_on\.bat/.test(on), "oba_on.bat：主機關著就先開機（叫 cloud_on.bat）");
-  say(!/cloud_on\.bat/.test(off), "oba_off.bat：主機關著不開機（關機的主機歐巴助教本來就不能用，下次開機也是關著）");
 } catch (e) {
   say(false, "測試中斷：" + ((e && e.stack) || e));
 }

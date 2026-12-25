@@ -1,0 +1,6 @@
+[Unit]
+Description=Babit: take the address back when the lesson machine is gone
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/babit-size watch

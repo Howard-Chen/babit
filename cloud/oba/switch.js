@@ -1,5 +1,5 @@
 // 歐巴助教的開關（巴特 2026-12-06）：上課時打開、下課關掉，編譯站可以一直開著。
-// 桌面的 dev/oba_on.bat、oba_off.bat 和本機控制台（dev/oba-console，巴特 2026-12-10）用 ssh 連到雲端主機，在歐巴助教的容器裡跑這支：
+// Babit 控制台（dev/cloud-console）用 ssh 連到雲端主機，在歐巴助教的容器裡跑這支：
 //   node switch.js on            打開：這堂課的花費從 0 算，10 小時後自動關
 //   node switch.js off           關掉：印出這堂課花了多少
 //   node switch.js status        只看現在的狀態

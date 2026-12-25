@@ -105,7 +105,7 @@ const BASE = { message: "做一個放煙火", code: CODE16, size: 16 };
     say(r.status === 503 && r.json.ok === false && r.json.off === true && /沒有開/.test(r.json.error), "還沒打開就問：503，說歐巴助教沒有開（" + r.json.error + "）");
     say(seen.length === 0, "沒開時的請求沒有送去 Claude");
 
-    console.log("── 開關：打開（批次檔 oba_on.bat 在主機上跑 node switch.js on）");
+    console.log("── 開關：打開（控制台在主機上跑 node switch.js on）");
     let f = flip("on", S);
     say(f.code === 0 && /開著/.test(f.out) && /US\$15\b/.test(f.out) && /自動關/.test(f.out), "switch.js on：印出開著、上限 US$15（沒填）、幾點自動關（" + line1(f.out) + "）");
     say(await enabled(OBA_PORT), "打開後 /status 說有開（不用重開容器）");
@@ -292,7 +292,7 @@ const BASE = { message: "做一個放煙火", code: CODE16, size: 16 };
     fs.writeFileSync(STATE, JSON.stringify(Object.assign({}, raw, { openedAt: Date.now(), boot: "上一次開機" })));
     say(!(await enabled(OBA_PORT)), "主機重新開機過（打開時記下的開機代號不同）：關著");
 
-    console.log("── 關掉（批次檔 oba_off.bat 在主機上跑 node switch.js off）");
+    console.log("── 關掉（控制台在主機上跑 node switch.js off）");
     flip("on", S);
     f = flip("off", S);
     say(f.code === 0 && /關著/.test(f.out) && /花了/.test(f.out), "switch.js off：說關了、這堂課花了多少（" + line1(f.out) + "）");

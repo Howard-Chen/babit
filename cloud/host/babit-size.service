@@ -1,0 +1,13 @@
+[Unit]
+Description=Babit: fit the compile station to this machine size, then warm it up
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/babit-size boot
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

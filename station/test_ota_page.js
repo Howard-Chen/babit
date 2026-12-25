@@ -13,10 +13,10 @@ const m = html.match(/\/\/ ── 無線上傳的純函式（開始）[^\n]*\n([
 let bad = 0;
 const say = (ok, msg) => { if (!ok) bad++; console.log((ok ? "  ok   " : "  FAIL ") + msg); };
 if (!m) { say(false, "app.html 裡找不到「無線上傳的純函式」那一段"); process.exit(1); }
-const { usbParts, otaView, otaTimes, otaDiag, sameOnBoard, skipNote, pairParse, pairCheck, pairFree, otaViewAll } = new Function(m[1] + "\nreturn { usbParts, otaView, otaTimes: typeof otaTimes === 'function' ? otaTimes : null, otaDiag: typeof otaDiag === 'function' ? otaDiag : null," +
+const { usbParts, otaView, otaTimes, otaDiag, sameOnBoard, skipNote, pairParse, pairCheck, pairFree, otaViewAll, otaAllWait } = new Function(m[1] + "\nreturn { usbParts, otaView, otaTimes: typeof otaTimes === 'function' ? otaTimes : null, otaDiag: typeof otaDiag === 'function' ? otaDiag : null," +
   " sameOnBoard: typeof sameOnBoard === 'function' ? sameOnBoard : null, skipNote: typeof skipNote === 'function' ? skipNote : null," +
   " pairParse: typeof pairParse === 'function' ? pairParse : null, pairCheck: typeof pairCheck === 'function' ? pairCheck : null," +
-  " pairFree: typeof pairFree === 'function' ? pairFree : null, otaViewAll: typeof otaViewAll === 'function' ? otaViewAll : null };")();
+  " pairFree: typeof pairFree === 'function' ? pairFree : null, otaViewAll: typeof otaViewAll === 'function' ? otaViewAll : null, otaAllWait: typeof otaAllWait === 'function' ? otaAllWait : null };")();
 
 console.log("── USB 上傳分段");
 const bin = new Uint8Array(0x60000).map((_, i) => (i * 7) & 255);
@@ -101,6 +101,8 @@ say(!v.warn, "沒有撞號：沒有提示");
 
 // 一次上傳全部（巴特 2026-12-24）：同一份程式送進記住的每一塊燈板，每塊的進度（otaView 的結果）合成一行＋一顆狀態標籤
 console.log("── 一次上傳全部：每塊燈板的進度合成一行");
+say(Boolean(otaAllWait) && otaAllWait(2) === 3 && otaAllWait(9) === 3 && otaAllWait(12) === 4 && otaAllWait(24) === 8 && otaAllWait(30) === 10 && otaAllWait(80) === 10,
+  "一次上傳全部要等幾分鐘：3 分鐘起、一塊 20 秒，最多 10 分鐘（置物櫃只留 10 分鐘）");
 if (!otaViewAll) say(false, "app.html 的純函式裡沒有 otaViewAll");
 else {
   const W = { pill: { k: "wait" } }, U = (pct) => ({ pill: { k: "up", pct } }), D = { end: "ok", pill: { k: "done" } }, F = { end: "fail", pill: { k: "upfail" }, text: "✗ 無線上傳失敗：燈板說「下載失敗」" };
@@ -113,6 +115,19 @@ else {
   say(a.end === "ok" && a.pill.k === "done" && a.text === "✓ 2 塊燈板都上傳完成", `全部完成：綠色（${a.text}）`);
   a = otaViewAll([{ pair: "4827", v: D }, { pair: "1234", v: F }]);
   say(a.end === "fail" && a.pill.k === "upfail" && a.text === "4827 ✓｜1234 ✗ 下載失敗｜1 塊沒有成功", `都結束了、有失敗：紅色，寫哪一塊沒成功（${a.text}）`);
+  // 超過 8 塊（2026-12-25 拿掉上限之後）：不逐塊列，寫完成幾塊、還差哪幾塊（最多列 12 個號碼），畫面才不會被擠下去
+  const many = (n, done, end) => Array.from({ length: n }, (_, i) => ({ pair: String(1001 + i), v: i < done ? D : end }));
+  const LATE = { end: "fail", text: "✗ 無線上傳失敗：10 分鐘都沒有來拿" };
+  let b = otaViewAll(many(40, 37, W));
+  say(b.text === "完成 37／40 塊，還沒好：1038、1039、1040" && !b.end && b.pill.k === "wait", "40 塊、差 3 塊：「" + b.text + "」");
+  b = otaViewAll(many(40, 0, W));
+  say(b.text === "完成 0／40 塊，還沒好：1001、1002、1003、1004、1005、1006、1007、1008、1009、1010、1011、1012…", "差很多塊：只列前 12 個：「" + b.text + "」");
+  b = otaViewAll(many(40, 37, LATE));
+  say(b.text === "完成 37／40 塊，沒有成功：1038、1039、1040（10 分鐘都沒有來拿）" && b.end === "fail" && b.pill.k === "upfail", "結束、3 塊沒來拿：「" + b.text + "」");
+  b = otaViewAll([...many(10, 9, W), { pair: "7777", v: LATE }]);
+  say(b.text === "完成 9／11 塊，還沒好：1010｜沒有成功：7777（10 分鐘都沒有來拿）" && !b.end, "有的還在等、有的失敗：「" + b.text + "」");
+  b = otaViewAll(many(12, 12, W));
+  say(b.text === "✓ 12 塊燈板都上傳完成" && b.end === "ok", "全部完成照舊：「" + b.text + "」");
   a = otaViewAll([{ pair: "4827", v: F }, { pair: "1234", v: W }]);
   say(!a.end && a.pill.k === "wait" && a.text === "4827 ✗ 下載失敗｜1234 等燈板", `有失敗但還有在等的：繼續等（${a.text}）`);
 }

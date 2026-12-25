@@ -18,6 +18,10 @@ services:
       BATOPIXEL_CLASS_CODE: ${BABIT_CLASS_CODE:?在 .env 填 BABIT_CLASS_CODE（課堂代碼）}
       BATOPIXEL_FW_SLOTS: ${BABIT_FW_SLOTS:-3}
       BATOPIXEL_PREVIEW_SLOTS: ${BABIT_PREVIEW_SLOTS:-2}
+      # 一份最多編多久（毫秒），沒填就用編譯站自己的上限。這三個和上面兩個、BABIT_MEM 由主機開機時照自己的大小填（cloud/host/babit-size.sh）
+      BATOPIXEL_FW_TIMEOUT: ${BABIT_FW_TIMEOUT:-}
+      BATOPIXEL_FW_TIMEOUT_RADIO: ${BABIT_FW_TIMEOUT_RADIO:-}
+      BATOPIXEL_PREVIEW_TIMEOUT: ${BABIT_PREVIEW_TIMEOUT:-}
       BATOPIXEL_OBA_URL: http://oba:8950   # 歐巴助教（下面的 oba）：工具頁的 /oba/… 轉過去
       # 無線上傳（2026-12-10）：燈板看到的置物櫃（寫進更新程式、對 repo 附的 station/updater/；改了 USB 上傳就要現編更新程式，不要改）
       BABIT_OTA_URL: https://ota.bato.tw
@@ -38,7 +42,7 @@ services:
 
   # 歐巴助教：課堂上的 AI 助教（cloud/oba/server.js）。要連 Claude 的 API，所以跟編譯站分開：
   # 金鑰只在這個容器，編譯站拿不到。.env 沒填 BABIT_CLAUDE_KEY 時照樣啟動，只是工具頁不會出現歐巴助教。
-  # 容器一直開著，但要老師打開才能用：上課時按桌面的 Babit Oba ON（dev/oba_on.bat → node switch.js on），下課按 OFF；
+  # 容器一直開著，但要老師打開才能用：上課時在 Babit 控制台打開（dev/cloud-console → node switch.js on），下課一起關；
   # 忘了關 10 小時後自動關，主機關機再開也是關著。開關與這堂課花了多少記在 volume oba-data 的 /data/state.json
   oba:
     image: babit-oba:${BABIT_VERSION:?在 .env 填 BABIT_VERSION}
@@ -77,6 +81,10 @@ services:
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?在 .env 填 CLOUDFLARE_TUNNEL_TOKEN（Cloudflare 建通道時給的金鑰）}
+      # 轉給誰的設定存在 Cloudflare，接上之後才送來；先給一份一樣的，兩台切換的那一瞬間進來的請求才不會回 503（2026-12-25 實測遇到）
+      TUNNEL_URL: http://station:8930
+      # 換另一台主機接時，這一台先不收新的、等手上的編完才停（沒有在編的就馬上停）
+      TUNNEL_GRACE_PERIOD: 3m
     networks: [inside, outside]
     depends_on:
       station:

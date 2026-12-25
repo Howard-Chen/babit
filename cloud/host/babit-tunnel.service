@@ -1,0 +1,12 @@
+[Unit]
+Description=Babit: Cloudflare tunnel (running here = students come to this machine)
+After=docker.service network-online.target
+Requires=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/sbin/babit-size tunnel
+ExecStop=/usr/local/sbin/babit-size tunnel-stop
+Restart=always
+RestartSec=3
+TimeoutStopSec=200

@@ -1752,14 +1752,20 @@ function otaViewAll(rows) {
   const part = ({ pair, v }) => pair + " " + (v.end === "ok" ? "✓" : v.end === "fail" ? "✗ " + short(v.text) : v.pill && v.pill.k === "up" ? `上傳中 ${v.pill.pct | 0}%` : "等燈板");
   const done = rows.filter((r) => r.v.end === "ok").length, failed = rows.filter((r) => r.v.end === "fail").length;
   if (done === rows.length) return { text: `✓ ${rows.length} 塊燈板都上傳完成`, end: "ok", pill: { k: "done" } };
-  const line = rows.map(part).join("｜");
-  if (done + failed === rows.length) return { text: line + `｜${failed} 塊沒有成功`, end: "fail", pill: { k: "upfail" } };
+  // 超過 8 塊就不逐塊列（畫面會被擠下去、也找不到還差誰）：完成幾塊、還差哪幾塊，號碼最多列 12 個
+  const few = rows.length <= 8, codes = (a) => a.slice(0, 12).map((r) => r.pair).join("、") + (a.length > 12 ? "…" : "");
+  const left = rows.filter((r) => !r.v.end), bad = rows.filter((r) => r.v.end === "fail"), why = [...new Set(bad.map((r) => short(r.v.text)))].slice(0, 2).join("；");
+  const line = few ? rows.map(part).join("｜")
+    : `完成 ${done}／${rows.length} 塊，` + [left.length ? "還沒好：" + codes(left) : "", bad.length ? `沒有成功：${codes(bad)}（${why}）` : ""].filter(Boolean).join("｜");
+  if (done + failed === rows.length) return { text: few ? line + `｜${failed} 塊沒有成功` : line, end: "fail", pill: { k: "upfail" } };
   if (rows.some((r) => !r.v.end && r.v.pill && r.v.pill.k === "up")) {
     const pct = Math.round(rows.reduce((s, r) => s + (r.v.end === "ok" ? 100 : !r.v.end && r.v.pill && r.v.pill.k === "up" ? r.v.pill.pct | 0 : 0), 0) / rows.length);
     return { text: line, pill: { k: "up", pct } };
   }
   return { text: line, pill: { k: "wait" } };
 }
+// 一次上傳全部最多等幾分鐘：每一塊都要有人拿起來按著按鈕重新插電，一塊抓 20 秒，至少 3 分鐘；置物櫃只留 10 分鐘，再等也沒有
+function otaAllWait(n) { return Math.min(10, Math.max(3, Math.ceil(n / 3))); }
 // 這一次各段花了幾秒（接在「上傳完成」後面，試做時量時間用）。marks 都是 Date.now()：press＝按下去、sent＝編譯站回說放進置物櫃了、
 // dl＝第一次看到燈板在下載（沒看到就是 0）、done＝燈板說換好了。後兩段是每秒問一次進度看到的，會差一秒左右
 function otaTimes(m) {
@@ -1830,9 +1836,9 @@ let otaNeedCode = false, otaAsk = false;
 const otaShown = () => otaOn || otaNeedCode;
 // 細節寫在 #otastat（狀態標籤的滑鼠提示）；給學員看的是狀態標籤和動作列下面那一行
 const setOta = (t) => { otaStat.textContent = t; otaStat.hidden = !t; if (t) pillEl.title = t; };
-// 記住輸入過的燈板（巴特 2026-12-14）：babit.pairs 照第一次輸入的順序（左右換才換得準，用過不往前排），最多 8 塊、
-// 再多擠掉最早的；目前這塊照舊記在 babit.pair（上傳用它）。舊版只記一個號碼的瀏覽器，那一個也算進來
-const PAIRS_KEY = "babit.pairs", PAIRS_MAX = 8;
+// 記住輸入過的燈板（巴特 2026-12-14）：babit.pairs 照第一次輸入的順序（左右換才換得準，用過不往前排），記幾塊都可以
+//（2026-12-25 巴特：原本最多 8 塊，老師帶一整班的燈板不夠用）；目前這塊照舊記在 babit.pair（上傳用它）。舊版只記一個號碼的瀏覽器，那一個也算進來
+const PAIRS_KEY = "babit.pairs";
 const pairTag = document.getElementById("pairtag"), pairX = document.getElementById("pairx"), pairNext = document.getElementById("pairnext");
 const pairAll = document.getElementById("pairall");
 function pairList() {
@@ -1848,7 +1854,6 @@ const savePairs = (a) => remember(PAIRS_KEY, JSON.stringify(a));
 function pairUse(v) {                   // 換到 v；沒記過的加在最後
   const a = pairList();
   if (!a.includes(v)) a.push(v);
-  while (a.length > PAIRS_MAX) a.shift();
   savePairs(a);
   remember(PAIR_KEY, v);
   renderPair();
@@ -2088,24 +2093,26 @@ async function otaFollowAll(my, pairs) {
       setOta(`無線上傳：放進置物櫃 ${rows.length}／${n}…`);
     }
   } finally { otaBtn.disabled = pairAll.disabled = false; }
-  const t0 = Date.now();
+  const t0 = Date.now(), minutes = otaAllWait(n);
   statusEl.textContent = `等 ${n} 塊燈板來拿：每一塊按住按鈕 1，把 USB 線拔掉再插上`;
   while (my === otaRun) {
     const v = otaViewAll(rows);
+    if (n > 8 && rows.some((r) => r.v.end)) statusEl.textContent = v.text;   // 塊數多：有一塊換好之後，下面那一行改寫還差哪幾塊
     setOta(v.text);
     setPill(v.pill.k, v.pill.pct);
     if (v.end) { statusEl.textContent = v.text; return; }
     await new Promise((r) => setTimeout(r, 1000));
     if (my !== otaRun) return;
-    const late = Date.now() - t0 > 180000;
-    for (const r of rows) {
-      if (r.v.end) continue;
-      if (late) { r.v = { end: "fail", text: "✗ 無線上傳失敗：3 分鐘都沒有來拿" }; continue; }
+    const late = Date.now() - t0 > minutes * 60000;
+    const ask = async (r) => {
+      if (late) { r.v = { end: "fail", text: "✗ 無線上傳失敗：" + minutes + " 分鐘都沒有來拿" }; return; }
       let st = null;
       try { const res = await api("ota/status?pair=" + r.pair); if (res.status !== 502) st = await jsonOf(res); } catch (_) {}
-      if (my !== otaRun) return;
-      if (st && Object.keys(st).length) r.v = otaView(st, Date.now() - t0);
-    }
+      if (my === otaRun && st && Object.keys(st).length) r.v = otaView(st, Date.now() - t0);
+    };
+    // 一次問 8 塊：一塊一塊問的話，40 塊問一輪要好幾秒
+    const waiting = rows.filter((r) => !r.v.end);
+    for (let i = 0; i < waiting.length; i += 8) { await Promise.all(waiting.slice(i, i + 8).map(ask)); if (my !== otaRun) return; }
   }
 }
 pairAll.addEventListener("click", otaSendAll);
@@ -3479,7 +3486,7 @@ importFile.addEventListener("change", () => {
 
 // ── 歐巴助教（雲端版）─────────────────────────────────────────────
 // 只在雲端版（離線版沒有）：帶著課堂代碼打開工具頁（#c=…，或瀏覽器記過）、而且老師打開了歐巴助教，就出現分頁「程式／歐巴助教」，
-// 全班都有（巴特 2026-12-06）。老師打開、關掉（dev/oba_on.bat、oba_off.bat）之後，學員切回這個分頁時重新問一次開了沒。
+// 全班都有（巴特 2026-12-06）。老師打開、關掉（Babit 控制台）之後，學員切回這個分頁時重新問一次開了沒。
 // 對話跟著目前的作品（PRD「歐巴助教的對話」）：最上面寫「正在改：〈作品名稱〉」，每一句都是對「編輯區目前的程式」下指令
 // （送給歐巴的是學員這一句、目前的程式、尺寸、最近幾句對話，不送整段歷史）。換作品（點另一張範例卡片或「空白作品」）時對話重新開始，
 // 分頁裡也有「重新開始對話」；對話不跟著範例存。回來的程式直接放進編輯區並執行（不貼在對話裡），編譯失敗自動把錯誤訊息帶回去修一次。
