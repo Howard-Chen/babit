@@ -5,7 +5,7 @@
 #   但 irm 會把 BOM 留在字串開頭，交給 iex 時 BOM 黏著第一行的 #，變成找不到的指令、冒出一段紅字。
 # 預設裝在 C:\babit；電腦有別顆夠裝的本機硬碟時會問要不要換（直接按 Enter＝預設），C 槽不夠裝時預設改成別顆。
 # 可用環境變數改設定（測試用）：BABIT_DEST 安裝位置、BABIT_PACK 安裝包資料夾、BABIT_REPO、BABIT_BRANCH、
-#   BABIT_NO_SHORTCUT=1 不建桌面捷徑、BABIT_NEED_GB 磁碟空間門檻、BABIT_FAKE_DRIVES 假裝這台電腦有哪些磁碟、BABIT_PICK 代替鍵盤回答要裝哪一顆。
+#   BABIT_NO_SHORTCUT=1 不建桌面捷徑、BABIT_DESKTOP 桌面的位置、BABIT_NEED_GB 磁碟空間門檻、BABIT_FAKE_DRIVES 假裝這台電腦有哪些磁碟、BABIT_PICK 代替鍵盤回答要裝哪一顆。
 # 重跑是安全的：已經裝好的部分會略過；上次中斷（關視窗、拔隨身碟、沒網路）裝到一半的部分會整個重來。
 # 情境測試：tests\install_win.ps1
 $ErrorActionPreference = "Stop"
@@ -282,17 +282,29 @@ function Install-Babit {
   Run "板子端編譯測試失敗" { & $ac --config-file $cfg compile --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc" (Join-Path $dest "firmware\BatoPixelS0") }
   if (Test-Path (Join-Path $ard "staging")) { Remove-Item -Recurse -Force (Join-Path $ard "staging") }
 
-  # 8. 桌面捷徑
+  # 8. 桌面捷徑。建捷徑的 WScript.Shell 也只認得系統語言有的字：英文版 Windows 的桌面在「OneDrive\桌面」時存不進去。
+  #    所以先存在安裝位置（英文路徑）再搬到桌面。放不上去也算裝好了，告訴學員從哪裡打開
+  $desktop = if ($env:BABIT_DESKTOP) { $env:BABIT_DESKTOP } else { [Environment]::GetFolderPath("Desktop") }
+  $bat = Join-Path $dest "babit.bat"
+  $open = "按兩下桌面的 babit 就能開始。"
   if ($env:BABIT_NO_SHORTCUT -ne "1") {
-    $sc = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "babit.lnk"))
-    $sc.TargetPath = Join-Path $dest "babit.bat"
-    $sc.WorkingDirectory = $dest
-    $sc.IconLocation = Join-Path $dest "icon.ico"
-    $sc.Save()
-    Say "桌面多了一個「babit」捷徑。"
+    $lnk = Join-Path $tools "babit.lnk"
+    try {
+      $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+      $sc.TargetPath = $bat
+      $sc.WorkingDirectory = $dest
+      $sc.IconLocation = Join-Path $dest "icon.ico"
+      $sc.Save()
+      Move-Item -LiteralPath $lnk -Destination (Join-Path $desktop "babit.lnk") -Force
+      Say "桌面多了一個「babit」捷徑。"
+    } catch {
+      Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+      Say "桌面放不了捷徑，不影響使用。"
+      $open = "打開 $dest 資料夾，按兩下 babit.bat 就能開始（$bat）。"
+    }
   }
   Write-Host ""
-  Say "完成！按兩下桌面的 babit 就能開始。"
+  Say "完成！$open"
   if ($moved) { Say "（這台電腦的程式裝在 $dest，不是 C 槽）" }
   Write-Host ""
 }

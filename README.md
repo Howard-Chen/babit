@@ -308,7 +308,7 @@ node station/test_oba_proxy.js          編譯站轉給歐巴助教：有沒有�
 node station/test_ui_oba.js             工具頁的歐巴助教：帶課堂代碼才出現、分頁、對話跟著作品（正在改、重新開始對話、換作品）、送出的內容、
                                         程式放進編輯區並執行、編譯失敗自動修一次、代碼不對再問（puppeteer）
 （情境測試：需要桌面的 babit安裝包與開發機的 git、node，各跑幾分鐘；147 上安裝包在 `桌面\Babit巴比特\Babit隨身碟\babit安裝包`，上一層就是隨身碟最上層的樣子）
-powershell -ExecutionPolicy Bypass -File tests\install_win.ps1    安裝程式：下載失敗後重跑、解壓到一半、中文帳號、一行指令、選裝在哪一顆硬碟（d1，假的磁碟清單）、照提示中途拔隨身碟（subst 模擬；加 u3 另做一次全新安裝，約 8 GB）、系統語言不是繁體中文的電腦（l1）、隨身碟的 ota_code.txt（k1）
+powershell -ExecutionPolicy Bypass -File tests\install_win.ps1    安裝程式：下載失敗後重跑、解壓到一半、中文帳號、一行指令、選裝在哪一顆硬碟（d1，假的磁碟清單）、照提示中途拔隨身碟（subst 模擬；加 u3 另做一次全新安裝，約 8 GB）、系統語言不是繁體中文的電腦（l1、l2）、隨身碟的 ota_code.txt（k1）
 powershell -ExecutionPolicy Bypass -File tests\launcher_win.ps1   啟動器：更新到自己的新版、編譯站啟動失敗時視窗留著
 bash tests/install_mac.sh                                         Mac 安裝程式與啟動器（在 Git Bash 用假的安裝包模擬，含中途拔隨身碟、沒裝 Rosetta 自己裝、從管線讀進來、只下載到一半、隨身碟的 ota_code.txt）
 ```

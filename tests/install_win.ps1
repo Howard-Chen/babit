@@ -2,7 +2,7 @@
 # 照提示中途拔掉隨身碟（用 subst 做一個磁碟代號當隨身碟）。
 # 需要桌面（或 BABIT_PACK）的「babit安裝包」；c1、c2 在暫存資料夾裝東西（約 2 GB、幾分鐘），
 # i4、i1、u1 在一份完整安裝上重跑安裝程式（BABIT_FULL，預設 D:\babit-test），很快；u2 用假的安裝程式，幾秒。
-# 用法：powershell -ExecutionPolicy Bypass -File tests\install_win.ps1 [c1] [c2] [i4] [i1] [u1] [u2] [l1] [k1]（不給＝全部；l1 是系統語言不是繁體中文的電腦、k1 是無線上傳的代碼，都是幾秒）
+# 用法：powershell -ExecutionPolicy Bypass -File tests\install_win.ps1 [c1] [c2] [i4] [i1] [u1] [u2] [l1] [l2] [k1]（不給＝全部；l1、l2 是系統語言不是繁體中文的電腦（l2 在完整安裝上重跑）、k1 是無線上傳的代碼，都是幾秒）
 # BABIT_TEST_DIR 改暫存位置（要英文路徑）。需要開發機的 git 與 node。
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
@@ -333,6 +333,23 @@ if (Want "l1") {
   Say-Check (($o -notmatch "解壓縮失敗") -and (Head-Ok $d)) "L1 系統語言讀不到安裝包的資料夾名稱：git 照樣解得開、程式下載得到"
   Say-Check ((Test-Path (Join-Path $t "arduino-cli\arduino-cli.exe")) -and (Test-Path (Join-Path $t "arduino\user\libraries\Adafruit_NeoPixel")) -and ($o -match "複製網頁預覽編譯器")) "L1 arduino-cli、函式庫也裝得好"
   Say-Check ((Test-Path $t) -and -not (Get-ChildItem $t -File -Filter "unpack*")) "L1 解完不留下複製過來的壓縮檔"
+}
+
+# L2：同一台英文版 Windows（2026-12-27）：桌面在「OneDrive\桌面」，捷徑存不進去（Unable to save shortcut "…\??\babit.lnk"），明明都裝好了卻說沒有完成。
+#     桌面用 BABIT_DESKTOP 指到這台電腦的系統語言寫不出來的資料夾；另試桌面放不進去的情況：照樣算完成，說從哪裡打開。在完整安裝上重跑
+if (Want "l2") {
+  $desk = Join-Path $work "l2-desk바탕"
+  New-Item -ItemType Directory -Force $desk | Out-Null
+  $o = Install-Run "l2-a" (With @{ BABIT_DEST = $full; BABIT_NO_SHORTCUT = $null; BABIT_DESKTOP = $desk })
+  $target = ""
+  if (Test-Path -LiteralPath (Join-Path $desk "babit.lnk")) {
+    Copy-Item -LiteralPath (Join-Path $desk "babit.lnk") (Join-Path $work "l2.lnk")
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $work "l2.lnk")).TargetPath
+  }
+  Say-Check (($target -eq (Join-Path $full "babit.bat")) -and ($o -match "完成！按兩下桌面的 babit") -and ($o -notmatch "沒有完成")) "L2 系統語言讀不到桌面的資料夾名稱：捷徑照樣放得上去、裝到完成"
+  Say-Check (-not (Test-Path (Join-Path $full "tools\babit.lnk"))) "L2 安裝資料夾裡不留下多的捷徑"
+  $o = Install-Run "l2-b" (With @{ BABIT_DEST = $full; BABIT_NO_SHORTCUT = $null; BABIT_DESKTOP = (Join-Path $work "l2-none\desk") })
+  Say-Check (($o -match "完成！") -and ($o -notmatch "沒有完成") -and $o.Contains((Join-Path $full "babit.bat")) -and ($o -notmatch "按兩下桌面的 babit")) "L2 桌面放不進捷徑：照樣算完成，說從哪裡打開"
 }
 
 # K1：無線上傳的代碼（2026-12-09）。安裝包裡有 ota_code.txt 就複製成安裝資料夾的 local\ota_code.txt（已經有也蓋過去：新的隨身碟帶新的代碼）；
