@@ -32,11 +32,19 @@ function Install-Babit {
     try { & $cmd *> $null } finally { $ErrorActionPreference = $old }
     return ($LASTEXITCODE -eq 0)
   }
+  # Windows 內建的 tar 只認得系統語言有的字：英文版 Windows 讀不到「babit安裝包」（變成 babit???）。
+  # 路徑有英文以外的字時，先複製到安裝位置（已確認是英文路徑）再解，解完刪掉
   function Unpack([string]$archive, [string]$to, [int]$strip = 0) {
     New-Item -ItemType Directory -Force $to | Out-Null
-    $targs = @("-xf", $archive, "-C", $to)
+    $from = $archive
+    if ($archive -notmatch '^[\x20-\x7E]+$') {
+      $from = Join-Path $tools "unpack.tmp"
+      Copy-Item -LiteralPath $archive -Destination $from -Force
+    }
+    $targs = @("-xf", $from, "-C", $to)
     if ($strip -gt 0) { $targs += "--strip-components=$strip" }
-    Run "解壓縮失敗：$archive" { & $tar @targs }
+    try { Run "解壓縮失敗：$archive" { & $tar @targs } }
+    finally { if ($from -ne $archive) { Remove-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue } }
   }
   # 工具解壓完才寫完成記號：主程式在壓縮檔裡排得很前面，解到一半被中斷（關視窗、拔隨身碟、沒電）時它已經在了，
   # 不能拿它判斷有沒有裝好。沒有記號就把資料夾整個刪掉重解

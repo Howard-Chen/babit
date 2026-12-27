@@ -2,7 +2,7 @@
 # 照提示中途拔掉隨身碟（用 subst 做一個磁碟代號當隨身碟）。
 # 需要桌面（或 BABIT_PACK）的「babit安裝包」；c1、c2 在暫存資料夾裝東西（約 2 GB、幾分鐘），
 # i4、i1、u1 在一份完整安裝上重跑安裝程式（BABIT_FULL，預設 D:\babit-test），很快；u2 用假的安裝程式，幾秒。
-# 用法：powershell -ExecutionPolicy Bypass -File tests\install_win.ps1 [c1] [c2] [i4] [i1] [u1] [u2] [k1]（不給＝全部；k1 是無線上傳的代碼，幾秒）
+# 用法：powershell -ExecutionPolicy Bypass -File tests\install_win.ps1 [c1] [c2] [i4] [i1] [u1] [u2] [l1] [k1]（不給＝全部；l1 是系統語言不是繁體中文的電腦、k1 是無線上傳的代碼，都是幾秒）
 # BABIT_TEST_DIR 改暫存位置（要英文路徑）。需要開發機的 git 與 node。
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
@@ -313,6 +313,26 @@ if ((Want "d1") -and -not ([IO.File]::ReadAllText($installer, $utf8)).Contains("
   } finally {
     & subst $db /d 2>$null | Out-Null; & subst $do /d 2>$null | Out-Null; & subst $ds /d 2>$null | Out-Null
   }
+}
+
+# L1：電腦的系統語言不是繁體中文（英文版 Windows…，2026-12-27 上課有學員遇到）：Windows 內建的 tar 讀不到「安裝包」這幾個字，
+#     路徑變成 babit???，停在「解壓縮失敗…git…tar.gz」。這裡反過來做：安裝包的資料夾名稱用這台電腦的系統語言沒有的字。
+#     git、arduino-cli、函式庫要照樣從安裝包裝好；ESP32 核心先放「已裝好」的標記、安裝包裡沒有 emsdk，所以最後會停在複製網頁預覽編譯器
+if (Want "l1") {
+  $lp = Join-Path $work "l1-babit설치"
+  $ansi = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::InstalledUICulture.TextInfo.ANSICodePage)
+  Say-Check ($ansi.GetString($ansi.GetBytes($lp)) -ne $lp) "L1 測試用的資料夾名稱，這台電腦的系統語言寫不出來"
+  New-Item -ItemType Directory -Force (Join-Path $lp "windows\git"), (Join-Path $lp "windows\arduino-cli"), (Join-Path $lp "libraries") | Out-Null
+  Copy-Item (Join-Path $pack "windows\git\dugite-native-*.tar.gz") (Join-Path $lp "windows\git")
+  Copy-Item (Join-Path $pack "windows\arduino-cli\*.zip") (Join-Path $lp "windows\arduino-cli")
+  Copy-Item (Join-Path $pack "libraries\*.zip") (Join-Path $lp "libraries")
+  $d = Join-Path $work "l1"
+  $t = Join-Path $d "tools"
+  New-Item -ItemType Directory -Force (Join-Path $t "arduino\data\packages\esp32\hardware\esp32\3.3.11") | Out-Null
+  $o = Install-Run "l1" (With @{ BABIT_DEST = $d; BABIT_PACK = $lp })
+  Say-Check (($o -notmatch "解壓縮失敗") -and (Head-Ok $d)) "L1 系統語言讀不到安裝包的資料夾名稱：git 照樣解得開、程式下載得到"
+  Say-Check ((Test-Path (Join-Path $t "arduino-cli\arduino-cli.exe")) -and (Test-Path (Join-Path $t "arduino\user\libraries\Adafruit_NeoPixel")) -and ($o -match "複製網頁預覽編譯器")) "L1 arduino-cli、函式庫也裝得好"
+  Say-Check ((Test-Path $t) -and -not (Get-ChildItem $t -File -Filter "unpack*")) "L1 解完不留下複製過來的壓縮檔"
 }
 
 # K1：無線上傳的代碼（2026-12-09）。安裝包裡有 ota_code.txt 就複製成安裝資料夾的 local\ota_code.txt（已經有也蓋過去：新的隨身碟帶新的代碼）；
