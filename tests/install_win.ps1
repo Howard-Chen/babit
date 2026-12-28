@@ -2,7 +2,7 @@
 # 照提示中途拔掉隨身碟（用 subst 做一個磁碟代號當隨身碟）。
 # 需要桌面（或 BABIT_PACK）的「babit安裝包」；c1、c2 在暫存資料夾裝東西（約 2 GB、幾分鐘），
 # i4、i1、u1 在一份完整安裝上重跑安裝程式（BABIT_FULL，預設 D:\babit-test），很快；u2 用假的安裝程式，幾秒。
-# 用法：powershell -ExecutionPolicy Bypass -File tests\install_win.ps1 [c1] [c2] [i4] [i1] [u1] [u2] [l1] [l2] [k1]（不給＝全部；l1、l2 是系統語言不是繁體中文的電腦（l2 在完整安裝上重跑）、k1 是無線上傳的代碼，都是幾秒）
+# 用法：powershell -ExecutionPolicy Bypass -File tests\install_win.ps1 [c1] [c2] [i4] [i1] [u1] [u2] [l1] [l2] [p1] [k1]（不給＝全部；l1、l2 是系統語言不是繁體中文的電腦（l2 在完整安裝上重跑）、p1 是 Path 少了 Windows 資料夾的電腦、k1 是無線上傳的代碼，都是幾秒）
 # BABIT_TEST_DIR 改暫存位置（要英文路徑）。需要開發機的 git 與 node。
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
@@ -350,6 +350,34 @@ if (Want "l2") {
   Say-Check (-not (Test-Path (Join-Path $full "tools\babit.lnk"))) "L2 安裝資料夾裡不留下多的捷徑"
   $o = Install-Run "l2-b" (With @{ BABIT_DEST = $full; BABIT_NO_SHORTCUT = $null; BABIT_DESKTOP = (Join-Path $work "l2-none\desk") })
   Say-Check (($o -match "完成！") -and ($o -notmatch "沒有完成") -and $o.Contains((Join-Path $full "babit.bat")) -and ($o -notmatch "按兩下桌面的 babit")) "L2 桌面放不進捷徑：照樣算完成，說從哪裡打開"
+}
+
+# P1：電腦的環境變數 Path 少了 Windows 自己的資料夾（2026-12-27 上課有學員遇到：按兩下 .bat 就說「'powershell' 不是內部或外部命令」）。
+#     從隨身碟最上層的 .bat 按兩下開始，在完整安裝上重跑到「完成！」：.bat 要找得到 PowerShell，安裝程式要找得到編譯會用到的系統程式。
+#     安裝包是空的（完整安裝已經都有了，不會讀）；安裝程式由本機模擬的 GitHub raw 提供
+if (Want "p1") {
+  $stick = Join-Path $work "p1-stick"; $log = Join-Path $work "p1.log"; $port = 8936
+  New-Item -ItemType Directory -Force (Join-Path $stick "babit安裝包\windows") | Out-Null
+  Copy-Item (Join-Path $repo "usb\$batName") $stick
+  $web = Start-Process node -ArgumentList ('"' + (Join-Path $PSScriptRoot "fake_raw.js") + '"'), ('"' + $repo + '"'), $port -PassThru -WindowStyle Hidden
+  $p = $null
+  $saved = Set-Envs (With @{ BABIT_DEST = $full; BABIT_PACK = $null; BABIT_SCRIPT_URL = "http://127.0.0.1:$port/install.ps1" })
+  $path0 = $env:PATH
+  try {
+    for ($i = 0; $i -lt 50; $i++) { try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/install.ps1" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 } }
+    $env:PATH = "C:\no-such-folder"
+    $p = Start-Process (Join-Path $env:SystemRoot "System32\cmd.exe") -ArgumentList "/c", ('""' + $stick + '\' + $batName + '" > "' + $log + '" 2>&1"') -WorkingDirectory ($stick + "\") -PassThru -WindowStyle Hidden
+    $env:PATH = $path0
+    $null = Wait-Log $log $p "任意鍵|any key" 600
+  } finally {
+    $env:PATH = $path0
+    Restore-Envs $saved
+    if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    Stop-Process -Id $web.Id -Force -ErrorAction SilentlyContinue
+  }
+  $o = Read-Log $log
+  Say-Check $o.Contains("babit 安裝") "P1 Path 少了 Windows 的資料夾：按兩下 .bat 開得起安裝程式"
+  Say-Check (($o -match "WASM build OK") -and ($o -match "完成！") -and ($o -notmatch "沒有完成")) "P1 兩個編譯都過、裝到完成"
 }
 
 # K1：無線上傳的代碼（2026-12-09）。安裝包裡有 ota_code.txt 就複製成安裝資料夾的 local\ota_code.txt（已經有也蓋過去：新的隨身碟帶新的代碼）；

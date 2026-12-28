@@ -1,7 +1,8 @@
 ﻿# 學員啟動器 babit.bat 的情境測試（Windows）：
 #   i3 自動更新把 babit.bat 自己換成新版時，不能接著從舊檔的位置往下亂跑
 #   i2 編譯站一啟動就失敗時，「babit station」視窗要留著讓人看錯誤訊息
-# 用法：powershell -ExecutionPolicy Bypass -File tests\launcher_win.ps1 [i3] [i2]（不給＝全部）
+#   p1 電腦的環境變數 Path 少了 Windows 自己的資料夾時，照樣打得開
+# 用法：powershell -ExecutionPolicy Bypass -File tests\launcher_win.ps1 [i3] [i2] [p1]（不給＝全部）
 # 需要桌面（或 BABIT_PACK）的「babit安裝包」（取可攜版 git）、開發機的 git 與 node；用連接埠 8936、8937。
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
@@ -25,7 +26,7 @@ function Quiet([scriptblock]$cmd) { $old = $ErrorActionPreference; $ErrorActionP
 function Run-Launcher([string]$bat, [string]$log, [string]$port) {
   $env:BATOPIXEL_PORT = $port; $env:BABIT_NO_BROWSER = "1"
   try {
-    $psi = New-Object System.Diagnostics.ProcessStartInfo "cmd.exe", ('/c call "' + $bat + '" < nul > "' + $log + '" 2>&1')
+    $psi = New-Object System.Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot "System32\cmd.exe"), ('/c call "' + $bat + '" < nul > "' + $log + '" 2>&1')
     $psi.UseShellExecute = $false
     $p = [System.Diagnostics.Process]::Start($psi)
     $p.WaitForExit()
@@ -82,6 +83,26 @@ if (Want "i2") {
   Stop-TestStations $root
   Say-Check ($out -match "did not start") "I2 啟動器說編譯站沒起來"
   Say-Check ($alive.Count -gt 0) "I2 「babit station」視窗還在（看得到錯誤訊息）"
+}
+
+# P1：電腦的環境變數 Path 少了 Windows 自己的資料夾（2026-12-27 上課有學員遇到）：curl、ping、編譯板子要用的 cmd 都找不到。
+#     照樣要等到編譯站起來，編譯站也要開得起 cmd、powershell。假的編譯站把結果寫下來，幾秒後自己結束
+if (Want "p1") {
+  $root = Join-Path $work "student3"
+  New-Item -ItemType Directory -Force (Join-Path $root "station"), (Join-Path $root "tools\emsdk\node\test") | Out-Null
+  Copy-Item (Join-Path $repo "babit.bat") $root
+  Copy-Item (Get-Command node).Source (Join-Path $root "tools\emsdk\node\test\node.exe")   # 學員的電腦沒有另外裝 Node.js
+  $srv = 'const c = require("child_process"), t = (x, a) => { try { return String(c.execFileSync(x, a)).trim(); } catch (e) { return "FAIL " + e.code; } };' +
+    'require("fs").writeFileSync(__dirname + "/child.txt", t("cmd", ["/c", "echo cmd-ok"]) + " " + t("powershell", ["-NoProfile", "-Command", "Write-Output ps-ok"]));' +
+    'require("http").createServer((q, r) => r.end("ok")).listen(Number(process.env.BATOPIXEL_PORT), "127.0.0.1"); setTimeout(() => process.exit(0), 6000);'
+  [IO.File]::WriteAllText((Join-Path $root "station\server.js"), $srv, $utf8)
+  $path0 = $env:PATH
+  try { $env:PATH = "C:\no-such-folder"; $out = Run-Launcher (Join-Path $root "babit.bat") (Join-Path $work "p1.log") "8936" } finally { $env:PATH = $path0 }
+  Stop-TestStations $root
+  $cf = Join-Path $root "station\child.txt"
+  $child = if (Test-Path $cf) { [IO.File]::ReadAllText($cf) } else { "" }
+  Say-Check (($out -match "Starting the compile station") -and ($out -notmatch "did not start")) "P1 Path 少了 Windows 的資料夾：等得到編譯站起來"
+  Say-Check ($child -eq "cmd-ok ps-ok") "P1 編譯站開得起 cmd、powershell（$child）"
 }
 
 Write-Host (if2 $script:bad ("`n" + $script:bad + " 項不符 → FAIL") "`n全部通過 → PASS")

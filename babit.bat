@@ -5,6 +5,12 @@ rem Test hooks: BATOPIXEL_PORT (default 8930), BABIT_NO_BROWSER=1 (do not open t
 setlocal
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
+rem Some computers have lost the Windows folders from PATH: then curl and ping below, and the cmd that the board
+rem compiler runs, are not found. Add them back for this window only (PATH is left alone when nothing is missing).
+set "SYS=%SystemRoot%\System32"
+"%SYS%\where.exe" /q cmd.exe && "%SYS%\where.exe" /q powershell.exe && goto pathok
+set "PATH=%PATH%;%SYS%;%SystemRoot%;%SYS%\WindowsPowerShell\v1.0"
+:pathok
 if "%BATOPIXEL_PORT%"=="" set "BATOPIXEL_PORT=8930"
 set "URL=http://localhost:%BATOPIXEL_PORT%"
 rem "updated" = started again by the new copy of this file right after an update (see step 1)

@@ -15,6 +15,13 @@ function Install-Babit {
   # 安裝位置（$dest）在下面第 2 步決定：預設 C:\babit，可以選別顆硬碟
   $repo   = if ($env:BABIT_REPO)   { $env:BABIT_REPO }   else { "https://github.com/Howard-Chen/babit.git" }
   $branch = if ($env:BABIT_BRANCH) { $env:BABIT_BRANCH } else { "main" }
+  # 有的電腦環境變數 Path 少了 Windows 自己的資料夾，編譯要用的 powershell、cmd 會找不到（2026-12-27 上課有學員遇到）：
+  # 少哪個就補哪個，只補在這次安裝的視窗裡，不改電腦的設定
+  $have = @($env:PATH -split ';' | ForEach-Object { $_.Trim().Trim('"').TrimEnd('\') })
+  foreach ($p in "System32", "", "System32\WindowsPowerShell\v1.0") {
+    $p = (Join-Path $env:SystemRoot $p).TrimEnd('\')
+    if ($have -notcontains $p) { $env:PATH += ";" + $p }
+  }
   $tar = Join-Path $env:SystemRoot "System32\tar.exe"      # Windows 10 以上內建的 bsdtar：zip、tar.gz 都解得開
 
   function Say([string]$m) { Write-Host ("  " + $m) }
